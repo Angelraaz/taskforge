@@ -77,7 +77,8 @@
   #root > div,
   main,
   .board-container,
-  .board-scroll-area {
+  .board-scroll-area,
+  .print-timeline-container {
     height: auto !important;
     min-height: auto !important;
     max-height: none !important;

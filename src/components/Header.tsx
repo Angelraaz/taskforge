@@ -12,7 +12,6 @@ import {
   Loader2,
   Printer,
   Users,
-  Search,
 } from 'lucide-react';
 import { ThemeMode, UserSession } from '../types';
 
@@ -21,7 +20,6 @@ export type SyncStatus = 'saving' | 'synced' | 'error' | 'offline';
 interface HeaderProps {
   onOpenNotifications: () => void;
   onOpenAuth: () => void;
-  onOpenSearch?: () => void;
   onOpenWorkgroup?: () => void;
   onPrint?: () => void;
   alertCount: number;
@@ -35,7 +33,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onOpenNotifications,
   onOpenAuth,
-  onOpenSearch,
   onOpenWorkgroup,
   onPrint,
   alertCount,
@@ -116,17 +113,6 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Quick Search Button in Header */}
-          {onOpenSearch && (
-            <button
-              onClick={onOpenSearch}
-              className="w-10 h-10 rounded-xl flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200/80 dark:hover:bg-slate-750 transition-all border border-slate-200/50 dark:border-slate-700/50 active:scale-95 shadow-sm"
-              title="Búsqueda rápida (Ctrl+K)"
-              aria-label="Buscar tareas"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-          )}
 
           {/* Quick Print Button */}
           {onPrint && (

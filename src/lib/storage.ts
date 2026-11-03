@@ -210,3 +210,29 @@ export function saveNotificationSettings(settings: NotificationSettings): void {
     console.error('Error saving notifications:', e);
   }
 }
+
+const JOINED_BOARDS_STORAGE_KEY = 'taskforge_joined_board_ids_v1';
+
+export function getJoinedBoardIds(): string[] {
+  try {
+    const raw = localStorage.getItem(JOINED_BOARDS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return [];
+}
+
+export function saveJoinedBoardId(boardId: string): void {
+  try {
+    const current = getJoinedBoardIds();
+    if (!current.includes(boardId)) {
+      localStorage.setItem(JOINED_BOARDS_STORAGE_KEY, JSON.stringify([...current, boardId]));
+    }
+  } catch (e) {
+    console.error('Error saving joined board id:', e);
+  }
+}

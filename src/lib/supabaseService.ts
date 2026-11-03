@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
-import { Board, BoardColumn, TaskCard } from '../types';
+import { Board, BoardColumn, TaskCard, BoardMember } from '../types';
+import { getJoinedBoardIds, saveJoinedBoardId, getInitialBoards } from './storage';
 
 const LOCAL_CACHE_KEY = 'gtajrc_supabase_cache_v1';
 
@@ -44,6 +45,7 @@ export function getLocalCachedBoards(userId: string): Board[] | null {
 
 /**
  * 1. SINGLE SOURCE OF TRUTH: Fetch authoritative data directly from Supabase.
+ * Loads both boards created by the user and boards the user has joined via invite code.
  */
 export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]> {
   try {
@@ -58,8 +60,29 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
       throw new Error(`Error al consultar tableros en Supabase: ${boardsErr.message}`);
     }
 
+    let allBoardsData = boardsData ? [...boardsData] : [];
+
+    // 2. Fetch boards the user has joined via invite code
+    const joinedIds = getJoinedBoardIds();
+    if (joinedIds.length > 0) {
+      const missingIds = joinedIds.filter((id) => !allBoardsData.some((b) => b.id === id));
+      if (missingIds.length > 0) {
+        try {
+          const { data: joinedData } = await supabase
+            .from('boards')
+            .select('*')
+            .in('id', missingIds);
+          if (joinedData) {
+            allBoardsData = [...allBoardsData, ...joinedData];
+          }
+        } catch (jErr) {
+          console.warn('Error al cargar tableros compartidos unidos:', jErr);
+        }
+      }
+    }
+
     // If user has zero boards in Supabase, initialize a fresh default board directly in Supabase
-    if (!boardsData || boardsData.length === 0) {
+    if (allBoardsData.length === 0) {
       const defaultBoard = await createInitialSupabaseBoard(userId);
       cacheBoardsLocally(userId, [defaultBoard]);
       return [defaultBoard];
@@ -67,7 +90,7 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
 
     const loadedBoards: Board[] = [];
 
-    for (const b of boardsData) {
+    for (const b of allBoardsData) {
       // 2. Fetch columns for this board
       const { data: colsData, error: colsErr } = await supabase
         .from('columns')
@@ -558,4 +581,165 @@ export function subscribeToRealtimeChanges(onUpdate: (payload?: unknown) => void
   return () => {
     supabase.removeChannel(channel);
   };
+}
+
+/**
+ * Busca un tablero por código de invitación o ID en Supabase (o caché local),
+ * registra opcionalmente al usuario actual como miembro del equipo, y devuelve el tablero completo.
+ */
+export async function fetchBoardByInviteCodeOrId(
+  codeOrId: string,
+  currentMember?: BoardMember
+): Promise<Board | null> {
+  const cleanCode = codeOrId.trim();
+  if (!cleanCode) return null;
+
+  // 1. Intentar buscar en Supabase por invite_code exacto o case-insensitive
+  let b: any = null;
+  try {
+    const { data: byCode } = await supabase
+      .from('boards')
+      .select('*')
+      .ilike('invite_code', cleanCode)
+      .maybeSingle();
+    b = byCode;
+  } catch (err) {
+    console.warn('Error buscando por invite_code en Supabase:', err);
+  }
+
+  // 2. Intentar buscar por ID de tablero
+  if (!b) {
+    try {
+      const { data: byId } = await supabase
+        .from('boards')
+        .select('*')
+        .eq('id', cleanCode)
+        .maybeSingle();
+      b = byId;
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Intentar buscar por sufijo del código (ej. TASK-2100 -> sufijo 2100)
+  if (!b) {
+    const suffix = cleanCode.toUpperCase().replace(/^TASK-/, '');
+    if (suffix.length >= 3) {
+      try {
+        const { data: bySuffix } = await supabase
+          .from('boards')
+          .select('*')
+          .ilike('id', `%${suffix}%`)
+          .maybeSingle();
+        b = bySuffix;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // 4. Si no se encuentra en Supabase o estamos offline, buscar en los tableros iniciales / locales
+  if (!b) {
+    const localBoards = getInitialBoards();
+    const localMatch = localBoards.find(
+      (lb) =>
+        lb.inviteCode?.toUpperCase() === cleanCode.toUpperCase() ||
+        lb.id.toUpperCase() === cleanCode.toUpperCase() ||
+        `TASK-${lb.id.slice(-4).toUpperCase()}` === cleanCode.toUpperCase()
+    );
+    if (localMatch) {
+      saveJoinedBoardId(localMatch.id);
+      return localMatch;
+    }
+    return null;
+  }
+
+  // 5. Si se encontró en Supabase y se especificó un miembro, agregarlo al grupo de trabajo si no está
+  if (currentMember) {
+    try {
+      const existingMembers: BoardMember[] = Array.isArray(b.members) ? [...b.members] : [];
+      const alreadyMember = existingMembers.some(
+        (m) =>
+          (currentMember.email && m.email?.toLowerCase() === currentMember.email.toLowerCase()) ||
+          m.id === currentMember.id
+      );
+      if (!alreadyMember) {
+        const updatedMembers = [...existingMembers, currentMember];
+        await supabase.from('boards').update({ members: updatedMembers }).eq('id', b.id);
+        b.members = updatedMembers;
+      }
+    } catch (memErr) {
+      console.warn('Error al registrar nuevo miembro en el tablero en Supabase:', memErr);
+    }
+  }
+
+  // 6. Cargar columnas del tablero encontrado
+  try {
+    const { data: colsData, error: colsErr } = await supabase
+      .from('columns')
+      .select('*')
+      .eq('board_id', b.id)
+      .order('position', { ascending: true });
+
+    if (colsErr) throw colsErr;
+
+    const columns: BoardColumn[] = [];
+    for (const c of colsData || []) {
+      const { data: cardsData, error: cardsErr } = await supabase
+        .from('cards')
+        .select('*')
+        .eq('column_id', c.id)
+        .order('position', { ascending: true });
+
+      if (cardsErr) throw cardsErr;
+
+      const cards: TaskCard[] = (cardsData || []).map((k) => {
+        const { dueDate, dueTime } = parseSupabaseDueDate(k.due_date);
+        const { dueDate: startDate, dueTime: startTime } = parseSupabaseDueDate(k.start_date);
+        return {
+          id: k.id,
+          columnId: c.id,
+          text: k.text || '',
+          description: k.description || '',
+          startDate: startDate || undefined,
+          startTime: startTime || undefined,
+          dueDate,
+          dueTime,
+          completed: Boolean(k.completed),
+          colorTag: k.color_tag || 'indigo',
+          assigneeId: k.assignee_id || undefined,
+          labels: Array.isArray(k.labels) ? k.labels : [],
+          checklist: Array.isArray(k.checklist) ? k.checklist : [],
+          position: k.position ?? 0,
+          createdAt: k.created_at,
+        };
+      });
+
+      columns.push({
+        id: c.id,
+        boardId: b.id,
+        name: c.name,
+        position: c.position,
+        color: c.color || '#6366f1',
+        cards,
+      });
+    }
+
+    const fullBoard: Board = {
+      id: b.id,
+      name: b.name,
+      description: b.description || '',
+      backgroundColor: b.background_color || '#0f172a',
+      columns,
+      members: b.members || [],
+      inviteCode: b.invite_code || `TASK-${b.id.slice(-4).toUpperCase()}`,
+      createdAt: b.created_at,
+    };
+
+    saveJoinedBoardId(fullBoard.id);
+    return fullBoard;
+  } catch (loadErr) {
+    console.error('Error al cargar datos del tablero unido:', loadErr);
+    return null;
+  }
 }

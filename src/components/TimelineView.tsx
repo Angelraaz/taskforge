@@ -85,7 +85,30 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   ];
 
   return (
-    <div className="w-full max-w-4xl mx-auto p-3 sm:p-6 flex-1 flex flex-col space-y-6">
+    <div className="print-timeline-container w-full max-w-4xl mx-auto p-3 sm:p-6 flex-1 flex flex-col space-y-6">
+      {/* PRINT-ONLY HEADER: Displays board title, description and print date on paper/PDF for Cronograma */}
+      <div className="print-only-header hidden">
+        <div className="flex items-center justify-between pb-2 border-b border-slate-300">
+          <div>
+            <h1 className="text-2xl font-black text-slate-900">{board.name} — Cronograma</h1>
+            {board.description && (
+              <p className="text-sm text-slate-600 mt-1">{board.description}</p>
+            )}
+          </div>
+          <div className="text-right text-xs text-slate-500">
+            <div>Fecha de Impresión: {getLocalDateString()}</div>
+            <div className="font-semibold text-slate-700 mt-0.5">
+              Vista de Cronograma · Total: {allItems.length} tareas
+            </div>
+            {board.members && board.members.length > 0 && (
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                Equipo: {board.members.map((m) => m.name).join(', ')}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Header Overview */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm flex items-center justify-between no-print">
         <div className="flex items-center gap-3">

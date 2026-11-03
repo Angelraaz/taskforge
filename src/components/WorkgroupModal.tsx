@@ -13,6 +13,8 @@ import {
   Share2,
   Sparkles,
   Link as LinkIcon,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import { Board, BoardMember } from '../types';
 
@@ -23,7 +25,7 @@ interface WorkgroupModalProps {
   onAddMember: (member: Omit<BoardMember, 'id' | 'joinedAt'>) => void;
   onRemoveMember: (memberId: string) => void;
   onUpdateMemberRole: (memberId: string, newRole: BoardMember['role']) => void;
-  onJoinBoardWithCode?: (code: string) => void;
+  onJoinBoardWithCode?: (code: string) => Promise<{ success: boolean; message: string }> | void;
 }
 
 const MEMBER_AVATAR_COLORS = [
@@ -53,7 +55,8 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [joinFeedback, setJoinFeedback] = useState<string | null>(null);
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinFeedback, setJoinFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Generate deterministic or stored invite code
   const inviteCode = board.inviteCode || `TASK-${board.id.slice(-4).toUpperCase()}`;
@@ -112,16 +115,43 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
     }
   };
 
-  const handleJoinSubmit = (e: React.FormEvent) => {
+  const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!joinCodeInput.trim()) return;
+    if (!joinCodeInput.trim() || isJoining) return;
     if (onJoinBoardWithCode) {
-      onJoinBoardWithCode(joinCodeInput.trim().toUpperCase());
-      setJoinFeedback('¡Te has unido con éxito al grupo de trabajo!');
-      setTimeout(() => {
-        setJoinFeedback(null);
-        setJoinCodeInput('');
-      }, 2500);
+      setIsJoining(true);
+      setJoinFeedback(null);
+      try {
+        const result = await onJoinBoardWithCode(joinCodeInput.trim().toUpperCase());
+        if (result && typeof result === 'object') {
+          setJoinFeedback({
+            type: result.success ? 'success' : 'error',
+            message: result.message,
+          });
+          if (result.success) {
+            setTimeout(() => {
+              setJoinFeedback(null);
+              setJoinCodeInput('');
+              onClose();
+            }, 1800);
+          }
+        } else {
+          setJoinFeedback({
+            type: 'success',
+            message: '¡Te has unido con éxito al grupo de trabajo!',
+          });
+          setTimeout(() => {
+            setJoinFeedback(null);
+            setJoinCodeInput('');
+            onClose();
+          }, 1800);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Error al unirse al tablero';
+        setJoinFeedback({ type: 'error', message: msg });
+      } finally {
+        setIsJoining(false);
+      }
     }
   };
 
@@ -364,22 +394,42 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
               <form onSubmit={handleJoinSubmit} className="flex gap-2">
                 <input
                   type="text"
+                  disabled={isJoining}
                   placeholder="Ej. TASK-9182"
                   value={joinCodeInput}
                   onChange={(e) => setJoinCodeInput(e.target.value)}
-                  className="flex-1 text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white uppercase font-mono font-bold"
+                  className="flex-1 text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white uppercase font-mono font-bold outline-none focus:border-indigo-500"
                 />
                 <button
                   type="submit"
-                  className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-700 dark:text-slate-300 hover:text-indigo-600 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors"
+                  disabled={isJoining || !joinCodeInput.trim()}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-sm transition-colors flex items-center gap-1.5"
                 >
-                  Unirme al Tablero
+                  {isJoining ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Buscando...</span>
+                    </>
+                  ) : (
+                    <span>Unirme al Tablero</span>
+                  )}
                 </button>
               </form>
               {joinFeedback && (
-                <p className="mt-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold animate-in fade-in">
-                  {joinFeedback}
-                </p>
+                <div
+                  className={`mt-2 p-2 rounded-xl text-xs font-semibold flex items-center gap-2 border animate-in fade-in ${
+                    joinFeedback.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                  }`}
+                >
+                  {joinFeedback.type === 'success' ? (
+                    <Check className="w-3.5 h-3.5 flex-shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 text-rose-600 dark:text-rose-400" />
+                  )}
+                  <span>{joinFeedback.message}</span>
+                </div>
               )}
             </div>
           )}

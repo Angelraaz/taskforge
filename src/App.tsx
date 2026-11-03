@@ -14,6 +14,7 @@ import {
   saveBoards,
   getNotificationSettings,
   saveNotificationSettings,
+  saveJoinedBoardId,
 } from './lib/storage';
 import { useTheme } from './hooks/useTheme';
 import { playAlertChime } from './lib/sound';
@@ -34,6 +35,7 @@ import {
   moveCardColumnInSupabase,
   deleteCardInSupabase,
   subscribeToRealtimeChanges,
+  fetchBoardByInviteCodeOrId,
 } from './lib/supabaseService';
 
 // Components
@@ -222,6 +224,16 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  // Check for ?board=TASK-XXXX in URL parameters to automatically join or open board
+  useEffect(() => {
+    if (isLoadingAuth) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const boardParam = urlParams.get('board');
+    if (boardParam) {
+      handleJoinBoardWithCode(boardParam);
+    }
+  }, [isLoadingAuth]);
 
   // Active Board
   const activeBoard = useMemo(() => {
@@ -1188,32 +1200,78 @@ export default function App() {
     });
   };
 
-  const handleJoinBoardWithCode = (code: string) => {
-    if (!activeBoard) return;
+  const handleJoinBoardWithCode = async (
+    code: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const cleanCode = code.trim().toUpperCase();
+    if (!cleanCode) {
+      return { success: false, message: 'Ingresa un código de invitación válido.' };
+    }
+
+    // 1. Check if the board is already present in current state
     const matchedBoard = boards.find(
       (b) =>
-        b.inviteCode === code ||
-        `TASK-${b.id.slice(-4).toUpperCase()}` === code
+        b.inviteCode?.toUpperCase() === cleanCode ||
+        b.id.toUpperCase() === cleanCode ||
+        `TASK-${b.id.slice(-4).toUpperCase()}` === cleanCode
     );
+
     if (matchedBoard) {
       setActiveBoardId(matchedBoard.id);
-    } else {
-      handleAddMember({
-        name: currentUser?.email.split('@')[0] || 'Nuevo Colaborador',
-        email: currentUser?.email || 'colaborador@equipo.com',
+      saveJoinedBoardId(matchedBoard.id);
+      return {
+        success: true,
+        message: `Te has conectado al tablero "${matchedBoard.name}".`,
+      };
+    }
+
+    // 2. Fetch authoritative board from Supabase (or offline storage)
+    setSyncStatus('saving');
+    try {
+      const currentMember: BoardMember = {
+        id: currentUser?.id || `member-${Date.now()}`,
+        name: currentUser?.email ? currentUser.email.split('@')[0] : 'Colaborador Invitado',
+        email: currentUser?.email || 'colaborador@taskforge.app',
         role: 'member',
         avatarColor: '#10b981',
-      });
+        joinedAt: getLocalDateString(),
+      };
+
+      const resolvedBoard = await fetchBoardByInviteCodeOrId(cleanCode, currentMember);
+      if (resolvedBoard) {
+        saveJoinedBoardId(resolvedBoard.id);
+        setBoards((prev) => {
+          const filtered = prev.filter((b) => b.id !== resolvedBoard.id);
+          const updated = [...filtered, resolvedBoard];
+          if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+          else saveBoards(updated);
+          return updated;
+        });
+        setActiveBoardId(resolvedBoard.id);
+        setSyncStatus(currentUser ? 'synced' : 'offline');
+        return {
+          success: true,
+          message: `¡Te has unido exitosamente al tablero "${resolvedBoard.name}"!`,
+        };
+      } else {
+        setSyncStatus(currentUser ? 'synced' : 'offline');
+        return {
+          success: false,
+          message: `No se encontró ningún tablero con el código "${code}". Verifica el código con el organizador.`,
+        };
+      }
+    } catch (err: unknown) {
+      setSyncStatus('error');
+      const msg = err instanceof Error ? err.message : 'Error al buscar el tablero';
+      return { success: false, message: msg };
     }
   };
 
-  const handlePrintBoard = () => {
-    if (activeView !== 'tablero') {
-      setActiveView('tablero');
-    }
+  const handlePrintBoard = (targetView: 'tablero' | 'cronograma' = 'tablero') => {
+    setActiveView(targetView);
     setTimeout(() => {
       window.print();
-    }, 250);
+    }, 280);
   };
 
   const handleCardClick = (card: TaskCard) => {
@@ -1252,9 +1310,8 @@ export default function App() {
       <Header
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
-        onOpenSearch={() => setIsSearchOpen(true)}
         onOpenWorkgroup={() => setIsWorkgroupOpen(true)}
-        onPrint={handlePrintBoard}
+        onPrint={() => handlePrintBoard(activeView === 'cronograma' ? 'cronograma' : 'tablero')}
         memberCount={activeBoard?.members?.length || 1}
         alertCount={alertCount}
         themeMode={themeMode}
@@ -1281,19 +1338,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Screen Navigation Segmented Bar (Tablero, Calendario, Cronograma) + Search & Gear next to Column toggle */}
+      {/* Top Bar with Active Board Selector, Sprint Metrics, Layout Toggle & Prominent Print Button */}
       <NavigationTabs
         activeView={activeView}
-        onViewChange={(v) => setActiveView(v)}
         boardLayout={boardLayout}
         onToggleBoardLayout={() =>
           setBoardLayout((prev) => (prev === 'horizontal' ? 'vertical' : 'horizontal'))
         }
         totalCards={totalCards}
         completedCards={completedCards}
-        onOpenSearch={() => setIsSearchOpen(true)}
         onOpenBoardSettings={() => setIsBoardSettingsOpen(true)}
         activeBoardName={activeBoard?.name || 'Tableros'}
+        onPrint={handlePrintBoard}
       />
 
       {/* Active Screen View */}

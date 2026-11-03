@@ -119,14 +119,22 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
             </button>
           )}
 
-          {/* Task progress indicator */}
-          <div className="hidden md:flex items-center gap-2 px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/60 dark:border-slate-800 min-h-[38px]">
-            <span>
-              {completedCards}/{totalCards} completadas
-            </span>
-            <div className="w-14 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+          {/* Métricas de Sprint Activo con Indicador de Completitud */}
+          <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/80 min-h-[38px] shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Sprint Activo:
+              </span>
+              <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                {totalCards > 0 ? `${Math.round((completedCards / totalCards) * 100)}%` : '0%'}
+                <span className="font-normal text-slate-500 dark:text-slate-400 ml-1">
+                  ({completedCards}/{totalCards})
+                </span>
+              </span>
+            </div>
+            <div className="w-12 sm:w-20 h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex-shrink-0">
               <div
-                className="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 rounded-full transition-all duration-300"
+                className="h-full bg-gradient-to-r from-indigo-500 via-cyan-500 to-emerald-500 rounded-full transition-all duration-300"
                 style={{
                   width: totalCards > 0 ? `${Math.round((completedCards / totalCards) * 100)}%` : '0%',
                 }}

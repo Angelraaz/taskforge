@@ -38,6 +38,34 @@ export const BoardView: React.FC<BoardViewProps> = ({
   const [isAddingCol, setIsAddingCol] = useState(false);
   const [newColName, setNewColName] = useState('');
   const [draggedCard, setDraggedCard] = useState<TaskCard | null>(null);
+  const [activeColIndex, setActiveColIndex] = useState(0);
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+
+  const handleContainerScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el || board.columns.length === 0) return;
+    const scrollLeft = el.scrollLeft;
+    // Calculate which column index is most visible
+    const firstCol = el.querySelector('[data-column-index="0"]') as HTMLElement | null;
+    const colWidth = firstCol ? firstCol.offsetWidth + 16 : el.clientWidth * 0.85;
+    const currentIndex = Math.min(
+      board.columns.length - 1,
+      Math.max(0, Math.round(scrollLeft / colWidth))
+    );
+    if (currentIndex !== activeColIndex) {
+      setActiveColIndex(currentIndex);
+    }
+  };
+
+  const scrollToColumn = (index: number) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const target = el.querySelector(`[data-column-index="${index}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+    setActiveColIndex(index);
+  };
 
   const handleCreateColumn = (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,9 +139,11 @@ export const BoardView: React.FC<BoardViewProps> = ({
 
       {/* Board Layout Container */}
       <div
+        ref={scrollContainerRef}
+        onScroll={handleContainerScroll}
         className={`board-columns-container w-full flex-1 ${
           layoutMode === 'horizontal'
-            ? 'flex gap-4 overflow-x-auto pb-4 items-start custom-scroll scroll-smooth'
+            ? 'flex gap-3 sm:gap-4 overflow-x-auto pb-4 items-start custom-scroll scroll-smooth snap-x snap-mandatory sm:snap-none'
             : 'flex flex-col gap-4 overflow-y-auto max-w-xl mx-auto pb-8 items-stretch'
         }`}
       >
@@ -191,6 +221,29 @@ export const BoardView: React.FC<BoardViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Indicador inferior de posición por puntos (Mobile & Tablet) */}
+      {layoutMode === 'horizontal' && board.columns.length > 1 && (
+        <div className="flex sm:hidden items-center justify-center gap-2 pt-2.5 pb-1 no-print">
+          {board.columns.map((col, idx) => (
+            <button
+              key={col.id}
+              type="button"
+              onClick={() => scrollToColumn(idx)}
+              className={`transition-all duration-300 rounded-full ${
+                activeColIndex === idx
+                  ? 'w-7 h-2 shadow-xs'
+                  : 'w-2 h-2 bg-slate-300 dark:bg-slate-700 hover:bg-slate-400'
+              }`}
+              style={{
+                backgroundColor: activeColIndex === idx ? (col.color || '#6366f1') : undefined,
+              }}
+              title={`Columna: ${col.name}`}
+              aria-label={`Ir a columna ${col.name}`}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

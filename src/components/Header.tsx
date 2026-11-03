@@ -12,6 +12,7 @@ import {
   Loader2,
   Printer,
   Users,
+  Search,
 } from 'lucide-react';
 import { ThemeMode, UserSession } from '../types';
 
@@ -20,6 +21,7 @@ export type SyncStatus = 'saving' | 'synced' | 'error' | 'offline';
 interface HeaderProps {
   onOpenNotifications: () => void;
   onOpenAuth: () => void;
+  onOpenSearch?: () => void;
   onOpenWorkgroup?: () => void;
   onPrint?: () => void;
   alertCount: number;
@@ -33,6 +35,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onOpenNotifications,
   onOpenAuth,
+  onOpenSearch,
   onOpenWorkgroup,
   onPrint,
   alertCount,
@@ -113,11 +116,23 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {/* Quick Search Button in Header */}
+          {onOpenSearch && (
+            <button
+              onClick={onOpenSearch}
+              className="w-10 h-10 rounded-xl flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200/80 dark:hover:bg-slate-750 transition-all border border-slate-200/50 dark:border-slate-700/50 active:scale-95 shadow-sm"
+              title="Búsqueda rápida (Ctrl+K)"
+              aria-label="Buscar tareas"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          )}
+
           {/* Quick Print Button */}
           {onPrint && (
             <button
               onClick={onPrint}
-              className="w-10 h-10 rounded-xl flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200/80 dark:hover:bg-slate-750 transition-all border border-slate-200/50 dark:border-slate-700/50 active:scale-95 shadow-sm"
+              className="hidden sm:flex w-10 h-10 rounded-xl items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200/80 dark:hover:bg-slate-750 transition-all border border-slate-200/50 dark:border-slate-700/50 active:scale-95 shadow-sm"
               title="Imprimir Tablero (Vista limpia)"
               aria-label="Imprimir"
             >
@@ -125,18 +140,18 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Notification Bell with Badge */}
+          {/* Centro de Notificaciones con Insignia Interactiva */}
           <button
             onClick={onOpenNotifications}
             className={`w-10 h-10 rounded-xl flex items-center justify-center relative bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 transition-all border border-slate-200/50 dark:border-slate-700/50 active:scale-95 shadow-sm ${
               alertCount > 0 ? 'text-amber-500 dark:text-amber-400' : ''
             }`}
-            title="Notificaciones y Vencimientos"
+            title="Centro de notificaciones y alertas de vencimiento"
             aria-label="Notificaciones"
           >
             <Bell className="w-4 h-4" />
             {alertCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center animate-pulse shadow-sm">
+              <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center animate-bounce shadow-md border-2 border-white dark:border-slate-900">
                 {alertCount > 9 ? '9+' : alertCount}
               </span>
             )}

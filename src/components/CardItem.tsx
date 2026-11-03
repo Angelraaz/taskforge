@@ -221,25 +221,68 @@ export const CardItem: React.FC<CardItemProps> = ({
         </div>
       </div>
 
-      {/* Labels / Tags */}
+      {/* Labels / Tags & Priority Badges */}
       {card.labels && card.labels.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-          {card.labels.map((lbl) => (
-            <span
-              key={lbl.id}
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300"
-            >
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+          {card.labels.map((lbl) => {
+            const isPriority = lbl.name.toLowerCase().includes('prioridad');
+            const isHighPriority = lbl.name.toLowerCase().includes('alta');
+            return (
               <span
-                className="w-2 h-2 rounded-full flex-shrink-0"
-                style={{ backgroundColor: lbl.color || '#6366f1' }}
-              />
-              {lbl.name}
-            </span>
-          ))}
+                key={lbl.id}
+                className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                  isHighPriority
+                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900/50'
+                    : isPriority
+                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/50'
+                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700/80'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: lbl.color || '#6366f1' }}
+                />
+                {lbl.name}
+              </span>
+            );
+          })}
         </div>
       )}
 
-      {/* Dates, Checklist & Assigned Member Footer */}
+      {/* Dynamic Checklist Progress Bar (Trello / Linear style) */}
+      {totalChecklist > 0 && (() => {
+        const percent = Math.round((completedChecklist / totalChecklist) * 100);
+        const isComplete = percent === 100;
+        return (
+          <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-700/50">
+            <div className="flex items-center justify-between text-[11px] mb-1 font-medium text-slate-500 dark:text-slate-400">
+              <span className="flex items-center gap-1">
+                <CheckSquare className={`w-3.5 h-3.5 ${isComplete ? 'text-emerald-500' : 'text-indigo-500'}`} />
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  {completedChecklist}/{totalChecklist} subtareas
+                </span>
+              </span>
+              <span className={`text-[11px] font-bold ${isComplete ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'}`}>
+                {percent}% {isComplete ? 'completado' : ''}
+              </span>
+            </div>
+            <div className="w-full bg-slate-150 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  isComplete
+                    ? 'bg-emerald-500'
+                    : percent >= 50
+                    ? 'bg-indigo-500'
+                    : 'bg-amber-500'
+                }`}
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Dates, Assigned Member & Quick Actions Footer */}
       <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           {/* Start Date & Due Date badge */}
@@ -272,37 +315,57 @@ export const CardItem: React.FC<CardItemProps> = ({
             </div>
           )}
 
-          {/* Checklist progress */}
-          {totalChecklist > 0 && (
-            <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-              <CheckSquare className="w-3 h-3" />
-              <span>
-                {completedChecklist}/{totalChecklist}
-              </span>
-            </div>
-          )}
+          {/* Assigned Member Avatar Pill with Initials (AR, JC, etc.) */}
+          {assignedMember && (() => {
+            // Extract initials (e.g., from "Ángel R. (AR)" -> "AR", "Juan C. (JC)" -> "JC")
+            const parenMatch = assignedMember.name.match(/\(([A-Za-z0-9]+)\)/);
+            const initials = parenMatch
+              ? parenMatch[1].toUpperCase()
+              : assignedMember.name
+                  .split(' ')
+                  .map((w) => w[0])
+                  .slice(0, 2)
+                  .join('')
+                  .toUpperCase();
 
-          {/* Assigned Member Avatar Pill */}
-          {assignedMember && (
-            <div
-              className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700/60 text-[10px] font-semibold text-slate-700 dark:text-slate-200"
-              title={`Asignado a: ${assignedMember.name} (${assignedMember.email})`}
-            >
-              <span
-                className="w-3.5 h-3.5 rounded-full text-white text-[8px] flex items-center justify-center font-bold"
-                style={{ backgroundColor: assignedMember.avatarColor || '#6366f1' }}
+            return (
+              <div
+                className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700/70 text-[10px] font-bold text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-600/80 shadow-2xs"
+                title={`Responsable: ${assignedMember.name} (${assignedMember.email})`}
               >
-                {assignedMember.name.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="truncate max-w-[80px]">{assignedMember.name.split(' ')[0]}</span>
-            </div>
-          )}
+                <span
+                  className="w-4 h-4 rounded-full text-white text-[9px] flex items-center justify-center font-extrabold flex-shrink-0 shadow-2xs"
+                  style={{ backgroundColor: assignedMember.avatarColor || '#6366f1' }}
+                >
+                  {initials}
+                </span>
+                <span className="truncate max-w-[70px]">{initials}</span>
+              </div>
+            );
+          })()}
         </div>
 
-        {/* ACCESSIBLE MOVER, COPIER & QUICK OPTIONS */}
+        {/* ACCESSIBLE MOVER, QUICK TRANSFER (⇄) & OPTIONS */}
         <div className="flex items-center gap-1 relative ml-auto no-print" onClick={(e) => e.stopPropagation()}>
-          {/* 1. Mover a columna Dropdown */}
-          {otherColumns.length > 0 && (
+          {/* Quick Transfer Button ⇄: 1-Touch transfer to next column */}
+          {otherColumns.length > 0 && (() => {
+            const currentIndex = allColumns.findIndex((c) => c.id === column.id);
+            const nextCol = allColumns[(currentIndex + 1) % allColumns.length];
+            return (
+              <button
+                type="button"
+                onClick={() => onMoveToColumn(nextCol.id)}
+                className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900 border border-indigo-200/80 dark:border-indigo-800 transition-all active:scale-95 shadow-2xs"
+                title={`Transferir rápidamente a: ${nextCol.name}`}
+              >
+                <span className="text-xs">⇄</span>
+                <span className="hidden sm:inline text-[10px]">{nextCol.name}</span>
+              </button>
+            );
+          })()}
+
+          {/* Mover a columna Dropdown */}
+          {otherColumns.length > 1 && (
             <div className="relative" ref={moveMenuRef}>
               <button
                 type="button"
@@ -316,7 +379,6 @@ export const CardItem: React.FC<CardItemProps> = ({
                 aria-expanded={showMoveMenu}
               >
                 <ArrowRightLeft className="w-3 h-3 text-indigo-500" />
-                <span className="hidden sm:inline">Mover</span>
               </button>
 
               <AnimatePresence>

@@ -520,3 +520,42 @@ export async function deleteCardInSupabase(cardId: string): Promise<void> {
     throw new Error(`Error al eliminar tarjeta en Supabase: ${error.message}`);
   }
 }
+
+/**
+ * Escucha en tiempo real sobre public:tasks y sobre las tablas cards, columns y boards.
+ * Recarga automáticamente el estado del tablero cuando cualquier usuario conectado realice una modificación.
+ */
+export function subscribeToRealtimeChanges(onUpdate: (payload?: unknown) => void): () => void {
+  const channel = supabase
+    .channel('public:tasks')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'cards' },
+      (payload) => {
+        onUpdate(payload);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'columns' },
+      (payload) => {
+        onUpdate(payload);
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'boards' },
+      (payload) => {
+        onUpdate(payload);
+      }
+    )
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        console.log('[Supabase Realtime] Conectado exitosamente al canal public:tasks');
+      }
+    });
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}

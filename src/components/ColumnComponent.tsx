@@ -114,10 +114,12 @@ export const ColumnComponent: React.FC<ColumnComponentProps> = ({
 
   return (
     <div
+      id={`column-${column.id}`}
+      data-column-index={columnIndex}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`print-column flex flex-col flex-shrink-0 w-80 max-w-[85vw] sm:max-w-none bg-slate-100/75 dark:bg-slate-900/85 rounded-2xl p-3 border transition-all duration-200 relative ${
+      className={`print-column snap-center flex flex-col flex-shrink-0 w-[84vw] sm:w-80 bg-slate-100/75 dark:bg-slate-900/85 rounded-2xl p-3 border transition-all duration-200 relative ${
         isDragOver
           ? 'border-indigo-500/80 dark:border-indigo-400/80 ring-2 ring-indigo-500/20 bg-indigo-50/40 dark:bg-indigo-950/20 shadow-lg'
           : 'border-slate-200/80 dark:border-slate-800 shadow-sm'
@@ -341,7 +343,7 @@ export const ColumnComponent: React.FC<ColumnComponentProps> = ({
           <textarea
             autoFocus
             rows={2}
-            placeholder="¿Qué tarea deseas agregar?..."
+            placeholder="¿Qué tarea deseas componer?..."
             value={newCardText}
             onChange={(e) => setNewCardText(e.target.value)}
             onKeyDown={(e) => {
@@ -357,7 +359,7 @@ export const ColumnComponent: React.FC<ColumnComponentProps> = ({
               type="submit"
               className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors"
             >
-              Añadir tarjeta
+              Añadir tarea
             </button>
             <button
               type="button"
@@ -374,10 +376,10 @@ export const ColumnComponent: React.FC<ColumnComponentProps> = ({
       ) : (
         <button
           onClick={() => setIsAddingCard(true)}
-          className="no-print mt-2 w-full py-2 px-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500/60 hover:bg-white dark:hover:bg-slate-800 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all"
+          className="no-print mt-2 w-full py-2 px-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500/60 hover:bg-white dark:hover:bg-slate-800 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-98"
         >
           <Plus className="w-3.5 h-3.5" />
-          Añadir tarjeta
+          <span>Añadir tarea</span>
         </button>
       )}
     </div>

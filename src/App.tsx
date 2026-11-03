@@ -33,6 +33,7 @@ import {
   toggleCardCompleteInSupabase,
   moveCardColumnInSupabase,
   deleteCardInSupabase,
+  subscribeToRealtimeChanges,
 } from './lib/supabaseService';
 
 // Components
@@ -41,6 +42,7 @@ import { NavigationTabs } from './components/NavigationTabs';
 import { BoardView } from './components/BoardView';
 import { CalendarView } from './components/CalendarView';
 import { TimelineView } from './components/TimelineView';
+import { MobileBottomNav } from './components/MobileBottomNav';
 
 // Modals
 import { CardDetailModal } from './components/CardDetailModal';
@@ -49,6 +51,7 @@ import { NotificationsModal } from './components/NotificationsModal';
 import { BoardSettingsModal } from './components/BoardSettingsModal';
 import { AuthModal } from './components/AuthModal';
 import { WorkgroupModal } from './components/WorkgroupModal';
+import { QuickAddModal } from './components/QuickAddModal';
 import { Hammer, AlertCircle, RefreshCw } from 'lucide-react';
 
 export default function App() {
@@ -74,6 +77,7 @@ export default function App() {
   const [isBoardSettingsOpen, setIsBoardSettingsOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isWorkgroupOpen, setIsWorkgroupOpen] = useState(false);
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
 
   // Notifications
   const [notificationConfig, setNotificationConfig] = useState<NotificationSettings>(() =>
@@ -183,6 +187,29 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, [loadAuthoritativeData]);
+
+  /**
+   * ESCUCHA EN TIEMPO REAL (Supabase Realtime):
+   * Se suscribe al canal 'public:tasks' (tablas cards, columns, boards)
+   * y recarga automáticamente el estado del tablero en pantalla cuando cualquier
+   * usuario conectado realice una modificación.
+   */
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeToRealtimeChanges(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        loadAuthoritativeData(currentUser.id);
+      }, 300);
+    });
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+    };
+  }, [currentUser, loadAuthoritativeData]);
 
   // Keyboard shortcut: Ctrl+K or Cmd+K to open Search
   useEffect(() => {
@@ -485,7 +512,18 @@ export default function App() {
     }
   };
 
-  const handleAddCard = async (columnId: string, text: string) => {
+  const handleAddCard = async (
+    columnId: string,
+    text: string,
+    details?: {
+      description?: string;
+      dueDate?: string;
+      dueTime?: string;
+      labels?: any[];
+      colorTag?: string;
+      assigneeId?: string;
+    }
+  ) => {
     if (!activeBoard) return;
     setSyncStatus('saving');
     setSyncError(null);
@@ -496,7 +534,20 @@ export default function App() {
         const position = targetCol ? targetCol.cards.length : 0;
 
         // 1. Send first to Supabase
-        const createdCard = await createCardInSupabase(columnId, text, position);
+        let createdCard = await createCardInSupabase(columnId, text, position);
+
+        if (details) {
+          createdCard = {
+            ...createdCard,
+            description: details.description ?? createdCard.description,
+            dueDate: details.dueDate ?? createdCard.dueDate,
+            dueTime: details.dueTime ?? createdCard.dueTime,
+            labels: details.labels ?? createdCard.labels,
+            colorTag: details.colorTag ?? createdCard.colorTag,
+            assigneeId: details.assigneeId ?? createdCard.assigneeId,
+          };
+          await updateCardInSupabase(createdCard);
+        }
 
         // 2. Update local state strictly upon confirmed success
         setBoards((prev) => {
@@ -520,14 +571,15 @@ export default function App() {
           id: 'card-' + Date.now(),
           columnId,
           text,
-          description: '',
-          dueDate: '',
-          dueTime: '',
+          description: details?.description || '',
+          dueDate: details?.dueDate || '',
+          dueTime: details?.dueTime || '',
           completed: false,
-          colorTag: 'indigo',
-          labels: [],
+          colorTag: details?.colorTag || 'indigo',
+          labels: details?.labels || [],
           checklist: [],
           position: 0,
+          assigneeId: details?.assigneeId,
         };
         setBoards((prev) => {
           const updated = prev.map((b) =>
@@ -1200,6 +1252,7 @@ export default function App() {
       <Header
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenSearch={() => setIsSearchOpen(true)}
         onOpenWorkgroup={() => setIsWorkgroupOpen(true)}
         onPrint={handlePrintBoard}
         memberCount={activeBoard?.members?.length || 1}
@@ -1244,7 +1297,7 @@ export default function App() {
       />
 
       {/* Active Screen View */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col overflow-hidden pb-18 sm:pb-0">
         {activeBoard ? (
           <>
             {activeView === 'tablero' && (
@@ -1284,6 +1337,26 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* Mobile Bottom Navigation Bar with Centered FAB (+) */}
+      <MobileBottomNav
+        activeView={activeView}
+        onViewChange={(v) => setActiveView(v)}
+        onQuickAdd={() => setIsQuickAddOpen(true)}
+        onOpenSearch={() => setIsSearchOpen(true)}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        alertCount={alertCount}
+      />
+
+      {/* Quick Task Creation Sheet / Modal */}
+      {activeBoard && (
+        <QuickAddModal
+          isOpen={isQuickAddOpen}
+          onClose={() => setIsQuickAddOpen(false)}
+          columns={activeBoard.columns}
+          onAddCard={handleAddCard}
+        />
+      )}
 
       {/* MODALS */}
       <CardDetailModal

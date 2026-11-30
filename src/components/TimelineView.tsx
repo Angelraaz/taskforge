@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Calendar, Check, AlertCircle, ArrowRightLeft } from 'lucide-react';
+import { Clock, Check } from 'lucide-react';
 import { Board, TaskCard, BoardColumn } from '../types';
 import { getLocalDateString } from '../lib/dateUtils';
 
@@ -11,12 +11,12 @@ interface TimelineViewProps {
 }
 
 const COLOR_MAP: Record<string, string> = {
-  indigo: '#6366f1',
+  indigo: '#0079bf',
   violet: '#8b5cf6',
   cyan: '#06b6d4',
   emerald: '#10b981',
   amber: '#f59e0b',
-  rose: '#f43f5e',
+  rose: '#eb5a46',
 };
 
 export const TimelineView: React.FC<TimelineViewProps> = ({
@@ -27,12 +27,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 }) => {
   const todayStr = getLocalDateString();
 
-  // Calculate 7 days ahead
   const nextWeekDate = new Date();
   nextWeekDate.setDate(nextWeekDate.getDate() + 7);
   const nextWeekStr = getLocalDateString(nextWeekDate);
 
-  // Flatten all cards with column data
   const allItems: { card: TaskCard; column: BoardColumn }[] = [];
   board.columns.forEach((col) => {
     col.cards.forEach((card) => {
@@ -40,7 +38,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     });
   });
 
-  // Group items
   const overdue: typeof allItems = [];
   const dueToday: typeof allItems = [];
   const upcomingWeek: typeof allItems = [];
@@ -64,7 +61,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
   });
 
-  // Sorters
   const sortByDate = (a: typeof allItems[0], b: typeof allItems[0]) => {
     const dateA = a.card.dueDate || a.card.startDate || '';
     const dateB = b.card.dueDate || b.card.startDate || '';
@@ -79,14 +75,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const sections = [
     { title: 'Vencidas', items: overdue, color: 'text-rose-500', badge: 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400' },
     { title: 'Hoy', items: dueToday, color: 'text-amber-500', badge: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400' },
-    { title: 'Próximos 7 días', items: upcomingWeek, color: 'text-indigo-500', badge: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400' },
+    { title: 'Próximos 7 días', items: upcomingWeek, color: 'text-[#0079bf]', badge: 'bg-sky-50 dark:bg-sky-950/40 text-[#0079bf] dark:text-sky-300' },
     { title: 'Próximamente', items: future, color: 'text-cyan-500', badge: 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 dark:text-cyan-400' },
     { title: 'Sin fecha programada', items: noDate, color: 'text-slate-400', badge: 'bg-slate-100 dark:bg-slate-800 text-slate-500' },
   ];
 
   return (
     <div className="print-timeline-container w-full max-w-4xl mx-auto p-3 sm:p-6 flex-1 flex flex-col space-y-6">
-      {/* PRINT-ONLY HEADER: Displays board title, description and print date on paper/PDF for Cronograma */}
+      {/* PRINT-ONLY HEADER */}
       <div className="print-only-header hidden">
         <div className="flex items-center justify-between pb-2 border-b border-slate-300">
           <div>
@@ -97,7 +93,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           </div>
           <div className="text-right text-xs text-slate-500">
             <div>Fecha de Impresión: {getLocalDateString()}</div>
-            <div className="font-semibold text-slate-700 mt-0.5">
+            <div className="font-semibold text-slate-700 mt-0.5 tabular-nums">
               Vista de Cronograma · Total: {allItems.length} tareas
             </div>
             {board.members && board.members.length > 0 && (
@@ -112,7 +108,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       {/* Header Overview */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm flex items-center justify-between no-print">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-cyan-500 text-white flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-[#0079bf] text-white flex items-center justify-center">
             <Clock className="w-5 h-5" />
           </div>
           <div>
@@ -122,7 +118,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </p>
           </div>
         </div>
-        <div className="text-xs font-semibold text-slate-500">
+        <div className="text-xs font-semibold text-slate-500 tabular-nums">
           Total: {allItems.length} tareas
         </div>
       </div>
@@ -137,7 +133,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 <span className={`text-xs font-bold uppercase tracking-wider ${sec.color}`}>
                   {sec.title}
                 </span>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sec.badge}`}>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums ${sec.badge}`}>
                   {sec.items.length}
                 </span>
               </div>
@@ -145,26 +141,30 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               <div className="space-y-2">
                 {sec.items.map(({ card, column }) => {
                   const cardAccent =
-                    card.colorTag && card.colorTag.startsWith('#')
+                    card.coverColor ||
+                    (card.colorTag && card.colorTag.startsWith('#')
                       ? card.colorTag
-                      : COLOR_MAP[card.colorTag || 'indigo'] || column.color || '#6366f1';
+                      : COLOR_MAP[card.colorTag || 'indigo'] || column.color || '#0079bf');
 
                   return (
                     <div
                       key={card.id}
                       onClick={() => onCardClick(card)}
-                      style={{ borderLeftColor: cardAccent }}
-                      className="group p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/50 shadow-sm transition-all flex items-center justify-between gap-3 cursor-pointer border-l-4"
+                      className="group p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-[#0079bf]/70 shadow-xs transition-all flex items-center justify-between gap-3 cursor-pointer"
                     >
-                      {/* Left: Checkbox & Info */}
+                      {/* Left: Color dot + Checkbox & Info */}
                       <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                          style={{ background: cardAccent }}
+                        />
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onToggleComplete(card.id);
                           }}
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors flex-shrink-0 ${
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors flex-shrink-0 ${
                             card.completed
                               ? 'bg-emerald-500 border-emerald-500 text-white'
                               : 'border-slate-300 dark:border-slate-600 hover:border-emerald-500'
@@ -185,7 +185,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                             <span className="flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300">
                               <span
                                 className="w-2 h-2 rounded-full"
-                                style={{ backgroundColor: column.color || '#6366f1' }}
+                                style={{ backgroundColor: column.color || '#0079bf' }}
                               />
                               {column.name}
                             </span>
@@ -202,7 +202,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       {/* Right Date & Column Mover */}
                       <div className="flex items-center gap-2 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
                         {card.startDate || card.dueDate ? (
-                          <div className="text-right text-xs">
+                          <div className="text-right text-xs tabular-nums">
                             {card.startDate && card.dueDate ? (
                               <div className="font-semibold text-slate-700 dark:text-slate-200">
                                 {card.startDate} → {card.dueDate}
@@ -226,13 +226,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                           <span className="text-xs text-slate-400 italic">Sin fecha</span>
                         )}
 
-                        {/* Move column quick button */}
                         <div className="relative group/mover no-print">
                           <select
                             value={card.columnId}
                             onChange={(e) => onMoveCard(card.id, e.target.value)}
                             className="text-xs font-semibold px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer outline-none"
-                            title="Mover tarea a otra columna"
+                            title="Mover tarea a otra lista"
                           >
                             {board.columns.map((c) => (
                               <option key={c.id} value={c.id}>

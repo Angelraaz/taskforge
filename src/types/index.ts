@@ -33,7 +33,8 @@ export interface TaskCard {
   dueDate: string; // YYYY-MM-DD (Fecha de finalización / límite)
   dueTime: string; // HH:mm (Hora final)
   completed: boolean;
-  colorTag: string; // 'indigo' | 'violet' | 'cyan' | 'emerald' | 'amber' | 'rose'
+  colorTag: string; // 'indigo' | 'violet' | 'cyan' | 'emerald' | 'amber' | 'rose' or hex
+  coverColor?: string; // Card cover banner color / gradient
   labels: LabelItem[];
   checklist: ChecklistItem[];
   position: number;
@@ -56,6 +57,8 @@ export interface Board {
   description: string;
   backgroundColor: string;
   accentColor?: string;
+  workspaceName?: string; // Espacio de trabajo al que pertenece el tablero
+  isStarred?: boolean; // Tablero destacado
   columns: BoardColumn[];
   members?: BoardMember[]; // Grupo de trabajo / Colaboradores del tablero
   inviteCode?: string; // Código de invitación para compartir

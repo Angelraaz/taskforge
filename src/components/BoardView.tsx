@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Plus, Printer } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { Board, BoardLayoutMode, TaskCard } from '../types';
 import { ColumnComponent } from './ColumnComponent';
 import { getLocalDateString } from '../lib/dateUtils';
+import { getBoardBackgroundStyle, isImageBackground } from '../lib/boardBackground';
 
 interface BoardViewProps {
   board: Board;
@@ -45,7 +46,6 @@ export const BoardView: React.FC<BoardViewProps> = ({
     const el = scrollContainerRef.current;
     if (!el || board.columns.length === 0) return;
     const scrollLeft = el.scrollLeft;
-    // Calculate which column index is most visible
     const firstCol = el.querySelector('[data-column-index="0"]') as HTMLElement | null;
     const colWidth = firstCol ? firstCol.offsetWidth + 16 : el.clientWidth * 0.85;
     const currentIndex = Math.min(
@@ -93,7 +93,6 @@ export const BoardView: React.FC<BoardViewProps> = ({
     setDraggedCard(null);
   };
 
-  // Stats for print header
   let totalTasks = 0;
   let completedTasks = 0;
   board.columns.forEach((c) => {
@@ -101,19 +100,21 @@ export const BoardView: React.FC<BoardViewProps> = ({
     completedTasks += c.cards.filter((card) => card.completed).length;
   });
 
-  // Background styling: If a board custom background was chosen in settings, apply subtle tint in light/dark
-  const bgStyle = board.backgroundColor && board.backgroundColor !== '#0f172a'
-    ? {
-        backgroundColor: undefined, // Let classes handle base
-      }
-    : undefined;
+  // Board background canvas (supports presets or custom uploaded device images)
+  const hasImageBg = isImageBackground(board.backgroundColor);
 
   return (
     <div
-      style={bgStyle}
-      className="board-container w-full flex-1 p-3 sm:p-6 overflow-hidden flex flex-col transition-colors duration-200"
+      style={getBoardBackgroundStyle(board.backgroundColor)}
+      className="board-container relative w-full flex-1 p-2.5 sm:p-4 md:p-5 overflow-hidden flex flex-col transition-all duration-300"
     >
-      {/* PRINT-ONLY HEADER: Displays board title, description and print date on paper/PDF */}
+      {hasImageBg && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-slate-950/20 no-print"
+        />
+      )}
+      {/* PRINT-ONLY HEADER */}
       <div className="print-only-header hidden">
         <div className="flex items-center justify-between pb-2 border-b border-slate-300">
           <div>
@@ -124,7 +125,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
           </div>
           <div className="text-right text-xs text-slate-500">
             <div>Fecha de Impresión: {getLocalDateString()}</div>
-            <div className="font-semibold text-slate-700 mt-0.5">
+            <div className="font-semibold text-slate-700 mt-0.5 tabular-nums">
               {completedTasks} de {totalTasks} tareas completadas (
               {totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0}%)
             </div>
@@ -137,14 +138,14 @@ export const BoardView: React.FC<BoardViewProps> = ({
         </div>
       </div>
 
-      {/* Board Layout Container */}
+      {/* Board Columns Container */}
       <div
         ref={scrollContainerRef}
         onScroll={handleContainerScroll}
-        className={`board-columns-container w-full flex-1 ${
+        className={`board-columns-container relative z-10 w-full flex-1 ${
           layoutMode === 'horizontal'
-            ? 'flex gap-3 sm:gap-4 overflow-x-auto pb-4 items-start custom-scroll scroll-smooth snap-x snap-mandatory sm:snap-none'
-            : 'flex flex-col gap-4 overflow-y-auto max-w-xl mx-auto pb-8 items-stretch'
+            ? 'flex gap-2.5 sm:gap-3.5 overflow-x-auto pb-4 items-start custom-scroll scroll-smooth snap-x snap-mandatory sm:snap-none'
+            : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 overflow-y-auto w-full max-w-6xl mx-auto pb-8 items-start'
         }`}
       >
         {board.columns.map((column, idx) => (
@@ -154,6 +155,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
             allColumns={board.columns}
             columnIndex={idx}
             totalColumns={board.columns.length}
+            layoutMode={layoutMode}
             members={board.members || []}
             onAddCard={onAddCard}
             onEditColumn={onEditColumn}
@@ -177,25 +179,31 @@ export const BoardView: React.FC<BoardViewProps> = ({
           />
         ))}
 
-        {/* Add Column Button / Form */}
-        <div className="flex-shrink-0 w-80 max-w-[85vw] sm:max-w-none no-print">
+        {/* "+ Añade otra lista" Button / Composer */}
+        <div
+          className={`flex-shrink-0 no-print ${
+            layoutMode === 'horizontal'
+              ? 'w-[78vw] max-w-[270px] sm:w-[252px] md:w-[264px]'
+              : 'w-full'
+          }`}
+        >
           {isAddingCol ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 border border-indigo-300 dark:border-indigo-500/60 shadow-md">
+            <div className="bg-[#f1f2f4] dark:bg-[#101204] rounded-xl p-2.5 border border-white/30 shadow-md">
               <form onSubmit={handleCreateColumn} className="space-y-2">
                 <input
                   type="text"
                   autoFocus
-                  placeholder="Nombre de la nueva columna"
+                  placeholder="Introduce el título de la lista..."
                   value={newColName}
                   onChange={(e) => setNewColName(e.target.value)}
-                  className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+                  className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#0079bf] bg-white dark:bg-[#22272b] text-slate-900 dark:text-white outline-none"
                 />
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="submit"
-                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm"
+                    className="px-3 py-1.5 bg-[#0079bf] hover:bg-[#026aa7] text-white rounded-lg text-xs font-bold transition-colors shadow-xs"
                   >
-                    Crear columna
+                    Añadir lista
                   </button>
                   <button
                     type="button"
@@ -203,28 +211,30 @@ export const BoardView: React.FC<BoardViewProps> = ({
                       setIsAddingCol(false);
                       setNewColName('');
                     }}
-                    className="px-3 py-1.5 text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
+                    className="p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-white rounded-lg"
+                    aria-label="Cancelar"
                   >
-                    Cancelar
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </form>
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setIsAddingCol(true)}
-              className="w-full h-14 rounded-2xl border-2 border-dashed border-slate-300/80 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500/60 bg-slate-100/40 dark:bg-slate-900/40 hover:bg-white dark:hover:bg-slate-850 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 font-semibold text-xs flex items-center justify-center gap-2 transition-all shadow-sm"
+              className="w-full h-11 rounded-2xl bg-white/25 hover:bg-white/35 backdrop-blur-md text-white font-bold text-xs flex items-center gap-2 px-4 transition-all shadow-xs border border-white/20"
             >
               <Plus className="w-4 h-4" />
-              <span>Añadir columna</span>
+              <span>Añade otra lista</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Indicador inferior de posición por puntos (Mobile & Tablet) */}
+      {/* Mobile Scroll Indicator Dots */}
       {layoutMode === 'horizontal' && board.columns.length > 1 && (
-        <div className="flex sm:hidden items-center justify-center gap-2 pt-2.5 pb-1 no-print">
+        <div className="flex sm:hidden items-center justify-center gap-2 pt-2 pb-1 no-print">
           {board.columns.map((col, idx) => (
             <button
               key={col.id}
@@ -232,14 +242,11 @@ export const BoardView: React.FC<BoardViewProps> = ({
               onClick={() => scrollToColumn(idx)}
               className={`transition-all duration-300 rounded-full ${
                 activeColIndex === idx
-                  ? 'w-7 h-2 shadow-xs'
-                  : 'w-2 h-2 bg-slate-300 dark:bg-slate-700 hover:bg-slate-400'
+                  ? 'w-7 h-2 bg-white shadow-xs'
+                  : 'w-2 h-2 bg-white/45 hover:bg-white/75'
               }`}
-              style={{
-                backgroundColor: activeColIndex === idx ? (col.color || '#6366f1') : undefined,
-              }}
-              title={`Columna: ${col.name}`}
-              aria-label={`Ir a columna ${col.name}`}
+              title={`Lista: ${col.name}`}
+              aria-label={`Ir a lista ${col.name}`}
             />
           ))}
         </div>

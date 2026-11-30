@@ -218,7 +218,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                         onCardClick(boardId, card);
                         onClose();
                       }}
-                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-750 transition-colors cursor-pointer flex items-center justify-between gap-2 border border-slate-200/50 dark:border-slate-700/50"
+                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-between gap-2 border border-slate-200/50 dark:border-slate-700/50"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">

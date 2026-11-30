@@ -127,7 +127,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                     onSelectResult(board.id, card);
                     onClose();
                   }}
-                  className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-850 hover:bg-indigo-50/80 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-750 transition-all cursor-pointer flex items-center justify-between gap-3 group"
+                  className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/60 hover:bg-indigo-50/80 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700 transition-all cursor-pointer flex items-center justify-between gap-3 group"
                 >
                   <div className="min-w-0 flex-1">
                     <h4 className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">

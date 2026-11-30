@@ -258,7 +258,7 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
                     placeholder="Ej. María Gómez"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:border-indigo-500"
                   />
                 </div>
                 <div>
@@ -270,12 +270,12 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
                     placeholder="maria@empresa.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="flex items-center justify-between gap-3 pt-1 flex-wrap sm:flex-nowrap">
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                     Rol:
@@ -283,11 +283,17 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as BoardMember['role'])}
-                    className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-800 dark:text-slate-200 outline-none"
+                    className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500"
                   >
-                    <option value="admin">Administrador (Control total)</option>
-                    <option value="member">Editor (Crear y editar tareas)</option>
-                    <option value="viewer">Observador (Solo lectura)</option>
+                    <option value="admin" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                      Administrador (Control total)
+                    </option>
+                    <option value="member" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                      Editor (Crear y editar tareas)
+                    </option>
+                    <option value="viewer" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+                      Observador (Solo lectura)
+                    </option>
                   </select>
                 </div>
 
@@ -353,11 +359,11 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
                               e.target.value as BoardMember['role']
                             )
                           }
-                          className="text-[11px] font-medium px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-700 dark:text-slate-300 outline-none"
+                          className="text-[11px] font-medium px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 outline-none focus:border-indigo-500"
                         >
-                          <option value="admin">Admin</option>
-                          <option value="member">Editor</option>
-                          <option value="viewer">Observador</option>
+                          <option value="admin" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Admin</option>
+                          <option value="member" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Editor</option>
+                          <option value="viewer" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Observador</option>
                         </select>
                       ) : (
                         <span

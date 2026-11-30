@@ -1,13 +1,28 @@
 import { supabase } from './supabase';
 import { Board, BoardColumn, TaskCard, BoardMember } from '../types';
 import { getJoinedBoardIds, saveJoinedBoardId, getInitialBoards } from './storage';
+import { TrelloTemplate, buildBoardFromTemplate } from './trelloTemplates';
 
-const LOCAL_CACHE_KEY = 'gtajrc_supabase_cache_v1';
+const LOCAL_CACHE_KEY = 'gtajrc_cloud_cache_v1';
 
 /**
- * Parses Supabase timestamp / string safely to avoid HTML5 input errors.
+ * Helper to resolve current authenticated user_id for RLS enforcement (auth.uid() = user_id).
  */
-function parseSupabaseDueDate(raw: string | null | undefined): { dueDate: string; dueTime: string } {
+async function getAuthenticatedUserId(): Promise<string | null> {
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    return user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parses remote timestamp / string safely to avoid HTML5 input errors.
+ */
+function parseServerDueDate(raw: string | null | undefined): { dueDate: string; dueTime: string } {
   if (!raw) return { dueDate: '', dueTime: '' };
   const normalized = raw.replace(' ', 'T');
   const [datePart, rest] = normalized.split('T');
@@ -23,12 +38,12 @@ export function cacheBoardsLocally(userId: string, boards: Board[]) {
   try {
     localStorage.setItem(`${LOCAL_CACHE_KEY}_${userId}`, JSON.stringify(boards));
   } catch (err) {
-    console.warn('Error saving local cache:', err);
+    console.warn('Error al guardar caché local:', err);
   }
 }
 
 /**
- * Retrieves cached boards strictly as a placeholder while Supabase is fetching.
+ * Retrieves cached boards strictly as a placeholder while data is fetching.
  */
 export function getLocalCachedBoards(userId: string): Board[] | null {
   try {
@@ -44,12 +59,12 @@ export function getLocalCachedBoards(userId: string): Board[] | null {
 }
 
 /**
- * 1. SINGLE SOURCE OF TRUTH: Fetch authoritative data directly from Supabase.
- * Loads both boards created by the user and boards the user has joined via invite code.
+ * 1. SINGLE SOURCE OF TRUTH: Fetch authoritative data directly from the cloud database.
+ * Respects RLS policies (auth.uid() = user_id) and loads boards owned or joined.
  */
 export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]> {
   try {
-    // 1. Fetch user boards
+    // 1. Fetch user boards (enforcing user_id match)
     const { data: boardsData, error: boardsErr } = await supabase
       .from('boards')
       .select('*')
@@ -57,12 +72,12 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
       .order('created_at', { ascending: true });
 
     if (boardsErr) {
-      throw new Error(`Error al consultar tableros en Supabase: ${boardsErr.message}`);
+      throw new Error(`Error al consultar tableros: ${boardsErr.message}`);
     }
 
     let allBoardsData = boardsData ? [...boardsData] : [];
 
-    // 2. Fetch boards the user has joined via invite code
+    // 2. Fetch boards the user has joined via invite code (if RLS policy permits shared read)
     const joinedIds = getJoinedBoardIds();
     if (joinedIds.length > 0) {
       const missingIds = joinedIds.filter((id) => !allBoardsData.some((b) => b.id === id));
@@ -81,7 +96,7 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
       }
     }
 
-    // If user has zero boards in Supabase, initialize a fresh default board directly in Supabase
+    // If user has zero boards remotely, initialize a fresh default board directly
     if (allBoardsData.length === 0) {
       const defaultBoard = await createInitialSupabaseBoard(userId);
       cacheBoardsLocally(userId, [defaultBoard]);
@@ -113,12 +128,12 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
           .order('position', { ascending: true });
 
         if (cardsErr) {
-          throw new Error(`Error al consultar tarjetas: ${cardsErr.message}`);
+          throw new Error(`Error al consultar tareas: ${cardsErr.message}`);
         }
 
         const cards: TaskCard[] = (cardsData || []).map((k) => {
-          const { dueDate, dueTime } = parseSupabaseDueDate(k.due_date);
-          const { dueDate: startDate, dueTime: startTime } = parseSupabaseDueDate(k.start_date);
+          const { dueDate, dueTime } = parseServerDueDate(k.due_date);
+          const { dueDate: startDate, dueTime: startTime } = parseServerDueDate(k.start_date);
           return {
             id: k.id,
             columnId: c.id,
@@ -130,6 +145,7 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
             dueTime,
             completed: Boolean(k.completed),
             colorTag: k.color_tag || 'indigo',
+            coverColor: k.cover_color || undefined,
             assigneeId: k.assignee_id || undefined,
             labels: Array.isArray(k.labels) ? k.labels : [],
             checklist: Array.isArray(k.checklist) ? k.checklist : [],
@@ -143,7 +159,7 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
           boardId: b.id,
           name: c.name,
           position: c.position,
-          color: c.color || '#6366f1',
+          color: c.color || '#0079bf',
           cards,
         });
       }
@@ -152,15 +168,17 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
         id: b.id,
         name: b.name,
         description: b.description || '',
-        backgroundColor: b.background_color || '#0f172a',
+        backgroundColor: b.background_color || 'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+        workspaceName: b.workspace_name || 'Espacio de trabajo AJRC',
+        isStarred: Boolean(b.is_starred),
         columns,
         members: b.members || [
           {
             id: 'member-owner',
-            name: 'Tú (Líder de Proyecto)',
-            email: 'organizador@taskforge.app',
+            name: 'Tú (Propietario)',
+            email: 'usuario@taskforge.app',
             role: 'owner',
-            avatarColor: '#6366f1',
+            avatarColor: '#0079bf',
             joinedAt: new Date().toISOString().slice(0, 10),
           },
         ],
@@ -169,11 +187,11 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
       });
     }
 
-    // Save to cache after confirming fresh data from Supabase
+    // Save to cache after confirming fresh remote data
     cacheBoardsLocally(userId, loadedBoards);
     return loadedBoards;
   } catch (err: unknown) {
-    console.warn('Fallo al consultar Supabase (modo sin conexión), revisando caché:', err);
+    console.warn('Fallo al consultar datos remotos (modo sin conexión), revisando caché:', err);
     const cached = getLocalCachedBoards(userId);
     if (cached && cached.length > 0) {
       return cached;
@@ -183,43 +201,63 @@ export async function fetchAuthoritativeBoards(userId: string): Promise<Board[]>
 }
 
 /**
- * Creates default board structure directly on Supabase for a new user.
+ * Creates default board structure directly in cloud database for a new user.
  */
 async function createInitialSupabaseBoard(userId: string): Promise<Board> {
-  const { data: newBoard, error: bErr } = await supabase
+  const basePayload: Record<string, unknown> = {
+    user_id: userId,
+    name: 'Tablero Principal',
+    description: 'Tablero sincronizado en tiempo real',
+    background_color: 'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+    workspace_name: 'Espacio de trabajo AJRC',
+  };
+
+  let { data: newBoard, error: bErr } = await supabase
     .from('boards')
-    .insert({
-      user_id: userId,
-      name: '🚀 Mi Tablero Principal',
-      description: 'Tablero sincronizado en tiempo real con Supabase',
-      background_color: '#0f172a',
-    })
+    .insert(basePayload)
     .select()
     .single();
 
+  if (bErr && bErr.message?.includes('workspace_name')) {
+    delete basePayload.workspace_name;
+    const retry = await supabase.from('boards').insert(basePayload).select().single();
+    newBoard = retry.data;
+    bErr = retry.error;
+  }
+
   if (bErr || !newBoard) {
-    throw new Error(`Error al inicializar tablero en Supabase: ${bErr?.message}`);
+    throw new Error(`Error al inicializar tablero: ${bErr?.message}`);
   }
 
   const defaultColNames = [
-    { name: 'Por Hacer', color: '#6366f1' },
-    { name: 'En Proceso', color: '#f59e0b' },
-    { name: 'Completado', color: '#10b981' },
+    { name: 'Por hacer', color: '#0079bf' },
+    { name: 'En curso', color: '#f59e0b' },
+    { name: 'Listo', color: '#10b981' },
   ];
 
   const columns: BoardColumn[] = [];
 
   for (let i = 0; i < defaultColNames.length; i++) {
-    const { data: colData, error: cErr } = await supabase
+    const colPayload: Record<string, unknown> = {
+      board_id: newBoard.id,
+      user_id: userId,
+      name: defaultColNames[i].name,
+      position: i,
+      color: defaultColNames[i].color,
+    };
+
+    let { data: colData, error: cErr } = await supabase
       .from('columns')
-      .insert({
-        board_id: newBoard.id,
-        name: defaultColNames[i].name,
-        position: i,
-        color: defaultColNames[i].color,
-      })
+      .insert(colPayload)
       .select()
       .single();
+
+    if (cErr && cErr.message?.includes('user_id')) {
+      delete colPayload.user_id;
+      const retryCol = await supabase.from('columns').insert(colPayload).select().single();
+      colData = retryCol.data;
+      cErr = retryCol.error;
+    }
 
     if (!cErr && colData) {
       columns.push({
@@ -237,57 +275,80 @@ async function createInitialSupabaseBoard(userId: string): Promise<Board> {
     id: newBoard.id,
     name: newBoard.name,
     description: newBoard.description || '',
-    backgroundColor: newBoard.background_color || '#0f172a',
+    backgroundColor: newBoard.background_color || 'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+    workspaceName: newBoard.workspace_name || 'Espacio de trabajo AJRC',
+    isStarred: false,
     columns,
   };
 }
 
 // ========================================================
-// ROBUST ASYNC MUTATION FUNCTIONS (Supabase-first)
+// ROBUST ASYNC MUTATION FUNCTIONS (Cloud-first + RLS safe)
 // ========================================================
 
 /**
- * Create a new board in Supabase first.
+ * Create a new board remotely first.
  */
 export async function createBoardInSupabase(
   userId: string,
   name: string,
   description = '',
-  backgroundColor = '#0f172a'
+  backgroundColor = 'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+  workspaceName = 'Espacio de trabajo AJRC'
 ): Promise<Board> {
-  const { data: boardData, error: bErr } = await supabase
+  const payload: Record<string, unknown> = {
+    user_id: userId,
+    name: name.trim(),
+    description: description.trim(),
+    background_color: backgroundColor,
+    workspace_name: workspaceName,
+  };
+
+  let { data: boardData, error: bErr } = await supabase
     .from('boards')
-    .insert({
-      user_id: userId,
-      name: name.trim(),
-      description: description.trim(),
-      background_color: backgroundColor,
-    })
+    .insert(payload)
     .select()
     .single();
 
+  if (bErr && bErr.message?.includes('workspace_name')) {
+    delete payload.workspace_name;
+    const retry = await supabase.from('boards').insert(payload).select().single();
+    boardData = retry.data;
+    bErr = retry.error;
+  }
+
   if (bErr || !boardData) {
-    throw new Error(`Error al crear tablero en Supabase: ${bErr?.message}`);
+    throw new Error(`Error al crear tablero: ${bErr?.message}`);
   }
 
   const defaultCols = [
-    { name: 'Por Hacer', color: '#6366f1' },
-    { name: 'En Proceso', color: '#f59e0b' },
-    { name: 'Completado', color: '#10b981' },
+    { name: 'Por hacer', color: '#0079bf' },
+    { name: 'En curso', color: '#f59e0b' },
+    { name: 'Listo', color: '#10b981' },
   ];
 
   const columns: BoardColumn[] = [];
   for (let i = 0; i < defaultCols.length; i++) {
-    const { data: colData, error: cErr } = await supabase
+    const colPayload: Record<string, unknown> = {
+      board_id: boardData.id,
+      user_id: userId,
+      name: defaultCols[i].name,
+      position: i,
+      color: defaultCols[i].color,
+    };
+
+    let { data: colData, error: cErr } = await supabase
       .from('columns')
-      .insert({
-        board_id: boardData.id,
-        name: defaultCols[i].name,
-        position: i,
-        color: defaultCols[i].color,
-      })
+      .insert(colPayload)
       .select()
       .single();
+
+    if (cErr && cErr.message?.includes('user_id')) {
+      delete colPayload.user_id;
+      const retryCol = await supabase.from('columns').insert(colPayload).select().single();
+      colData = retryCol.data;
+      cErr = retryCol.error;
+    }
 
     if (!cErr && colData) {
       columns.push({
@@ -305,34 +366,192 @@ export async function createBoardInSupabase(
     id: boardData.id,
     name: boardData.name,
     description: boardData.description || '',
-    backgroundColor: boardData.background_color || '#0f172a',
+    backgroundColor: boardData.background_color || backgroundColor,
+    workspaceName: boardData.workspace_name || workspaceName,
+    isStarred: false,
     columns,
+    inviteCode: boardData.invite_code || `TASK-${boardData.id.slice(-4).toUpperCase()}`,
   };
 }
 
 /**
- * Update an existing board in Supabase.
+ * Instantiates a full template board directly in cloud storage.
+ */
+export async function createBoardFromTemplateInSupabase(
+  userId: string,
+  template: TrelloTemplate,
+  customName?: string,
+  workspaceName?: string
+): Promise<Board> {
+  const seedBoard = buildBoardFromTemplate(template, customName, workspaceName);
+
+  const boardPayload: Record<string, unknown> = {
+    user_id: userId,
+    name: seedBoard.name,
+    description: seedBoard.description,
+    background_color: seedBoard.backgroundColor,
+    workspace_name: seedBoard.workspaceName,
+  };
+
+  let { data: boardData, error: bErr } = await supabase
+    .from('boards')
+    .insert(boardPayload)
+    .select()
+    .single();
+
+  if (bErr && bErr.message?.includes('workspace_name')) {
+    delete boardPayload.workspace_name;
+    const retry = await supabase.from('boards').insert(boardPayload).select().single();
+    boardData = retry.data;
+    bErr = retry.error;
+  }
+
+  if (bErr || !boardData) {
+    throw new Error(`Error al crear plantilla: ${bErr?.message}`);
+  }
+
+  const persistedColumns: BoardColumn[] = [];
+
+  for (let i = 0; i < seedBoard.columns.length; i++) {
+    const colSeed = seedBoard.columns[i];
+    const colPayload: Record<string, unknown> = {
+      board_id: boardData.id,
+      user_id: userId,
+      name: colSeed.name,
+      position: i,
+      color: colSeed.color || '#0079bf',
+    };
+
+    let { data: colData, error: cErr } = await supabase
+      .from('columns')
+      .insert(colPayload)
+      .select()
+      .single();
+
+    if (cErr && cErr.message?.includes('user_id')) {
+      delete colPayload.user_id;
+      const retryCol = await supabase.from('columns').insert(colPayload).select().single();
+      colData = retryCol.data;
+      cErr = retryCol.error;
+    }
+
+    if (cErr || !colData) continue;
+
+    const persistedCards: TaskCard[] = [];
+    for (let j = 0; j < colSeed.cards.length; j++) {
+      const cardSeed = colSeed.cards[j];
+      const dueDateFormatted = cardSeed.dueDate
+        ? `${cardSeed.dueDate}T${cardSeed.dueTime || '10:00'}:00`
+        : null;
+
+      const cardPayload: Record<string, unknown> = {
+        column_id: colData.id,
+        user_id: userId,
+        text: cardSeed.text,
+        description: cardSeed.description || '',
+        due_date: dueDateFormatted,
+        completed: cardSeed.completed,
+        color_tag: cardSeed.colorTag || 'indigo',
+        cover_color: cardSeed.coverColor || null,
+        labels: cardSeed.labels || [],
+        checklist: cardSeed.checklist || [],
+        position: j,
+      };
+
+      let { data: cardData, error: kErr } = await supabase
+        .from('cards')
+        .insert(cardPayload)
+        .select()
+        .single();
+
+      if (kErr && (kErr.message?.includes('user_id') || kErr.message?.includes('cover_color'))) {
+        delete cardPayload.user_id;
+        delete cardPayload.cover_color;
+        const retryCard = await supabase.from('cards').insert(cardPayload).select().single();
+        cardData = retryCard.data;
+        kErr = retryCard.error;
+      }
+
+      if (!kErr && cardData) {
+        const { dueDate, dueTime } = parseServerDueDate(cardData.due_date);
+        persistedCards.push({
+          id: cardData.id,
+          columnId: colData.id,
+          text: cardData.text,
+          description: cardData.description || '',
+          dueDate,
+          dueTime,
+          completed: Boolean(cardData.completed),
+          colorTag: cardData.color_tag || 'indigo',
+          coverColor: cardData.cover_color || cardSeed.coverColor,
+          labels: Array.isArray(cardData.labels) ? cardData.labels : [],
+          checklist: Array.isArray(cardData.checklist) ? cardData.checklist : [],
+          position: cardData.position ?? j,
+        });
+      }
+    }
+
+    persistedColumns.push({
+      id: colData.id,
+      boardId: boardData.id,
+      name: colData.name,
+      position: colData.position,
+      color: colData.color,
+      cards: persistedCards,
+    });
+  }
+
+  return {
+    id: boardData.id,
+    name: boardData.name,
+    description: boardData.description || '',
+    backgroundColor: boardData.background_color || seedBoard.backgroundColor,
+    workspaceName: boardData.workspace_name || seedBoard.workspaceName,
+    isStarred: false,
+    columns: persistedColumns,
+    members: seedBoard.members,
+    inviteCode: boardData.invite_code || `TASK-${boardData.id.slice(-4).toUpperCase()}`,
+  };
+}
+
+/**
+ * Update an existing board.
  */
 export async function updateBoardInSupabase(
   boardId: string,
-  updates: { name?: string; description?: string; backgroundColor?: string }
+  updates: {
+    name?: string;
+    description?: string;
+    backgroundColor?: string;
+    workspaceName?: string;
+    isStarred?: boolean;
+  }
 ): Promise<void> {
   const payload: Record<string, unknown> = {};
   if (updates.name !== undefined) payload.name = updates.name.trim();
   if (updates.description !== undefined) payload.description = updates.description.trim();
   if (updates.backgroundColor !== undefined) payload.background_color = updates.backgroundColor;
+  if (updates.workspaceName !== undefined) payload.workspace_name = updates.workspaceName;
+  if (updates.isStarred !== undefined) payload.is_starred = updates.isStarred;
 
   const { error } = await supabase.from('boards').update(payload).eq('id', boardId);
   if (error) {
-    throw new Error(`Error al actualizar tablero en Supabase: ${error.message}`);
+    if (error.message && (error.message.includes('workspace_name') || error.message.includes('is_starred'))) {
+      delete payload.workspace_name;
+      delete payload.is_starred;
+      if (Object.keys(payload).length === 0) return;
+      const { error: retryErr } = await supabase.from('boards').update(payload).eq('id', boardId);
+      if (retryErr) throw new Error(`Error al actualizar tablero: ${retryErr.message}`);
+      return;
+    }
+    throw new Error(`Error al actualizar tablero: ${error.message}`);
   }
 }
 
 /**
- * Delete a board from Supabase with safe cascading deletion of cards & columns.
+ * Delete a board with safe cascading deletion of cards & columns.
  */
 export async function deleteBoardInSupabase(boardId: string): Promise<void> {
-  // Cascading cleanup in case PostgreSQL foreign keys lack ON DELETE CASCADE
   try {
     const { data: cols } = await supabase.from('columns').select('id').eq('board_id', boardId);
     if (cols && cols.length > 0) {
@@ -341,37 +560,44 @@ export async function deleteBoardInSupabase(boardId: string): Promise<void> {
       await supabase.from('columns').delete().eq('board_id', boardId);
     }
   } catch (cleanErr) {
-    console.warn('Pre-cleanup error during board deletion:', cleanErr);
+    console.warn('Error durante limpieza previa al eliminar tablero:', cleanErr);
   }
 
   const { error } = await supabase.from('boards').delete().eq('id', boardId);
   if (error) {
-    throw new Error(`Error al eliminar tablero en Supabase: ${error.message}`);
+    throw new Error(`Error al eliminar tablero: ${error.message}`);
   }
 }
 
 /**
- * Create a new column in Supabase first.
+ * Create a new column first.
  */
 export async function createColumnInSupabase(
   boardId: string,
   name: string,
   position: number,
-  color = '#6366f1'
+  color = '#0079bf'
 ): Promise<BoardColumn> {
-  const { data, error } = await supabase
-    .from('columns')
-    .insert({
-      board_id: boardId,
-      name: name.trim(),
-      position,
-      color,
-    })
-    .select()
-    .single();
+  const userId = await getAuthenticatedUserId();
+  const payload: Record<string, unknown> = {
+    board_id: boardId,
+    name: name.trim(),
+    position,
+    color,
+  };
+  if (userId) payload.user_id = userId;
+
+  let { data, error } = await supabase.from('columns').insert(payload).select().single();
+
+  if (error && error.message?.includes('user_id')) {
+    delete payload.user_id;
+    const retry = await supabase.from('columns').insert(payload).select().single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error || !data) {
-    throw new Error(`Error al crear columna en Supabase: ${error?.message}`);
+    throw new Error(`Error al crear columna: ${error?.message}`);
   }
 
   return {
@@ -385,7 +611,7 @@ export async function createColumnInSupabase(
 }
 
 /**
- * Update a column in Supabase.
+ * Update a column.
  */
 export async function updateColumnInSupabase(
   columnId: string,
@@ -393,55 +619,61 @@ export async function updateColumnInSupabase(
 ): Promise<void> {
   const { error } = await supabase.from('columns').update(updates).eq('id', columnId);
   if (error) {
-    throw new Error(`Error al actualizar columna en Supabase: ${error.message}`);
+    throw new Error(`Error al actualizar columna: ${error.message}`);
   }
 }
 
 /**
- * Delete a column from Supabase with safe cascading deletion of its cards.
+ * Delete a column with safe cascading deletion of its cards.
  */
 export async function deleteColumnInSupabase(columnId: string): Promise<void> {
-  // Delete associated cards first to prevent foreign key constraint rejections
   try {
     await supabase.from('cards').delete().eq('column_id', columnId);
   } catch (cleanErr) {
-    console.warn('Pre-cleanup error during column deletion:', cleanErr);
+    console.warn('Error al limpiar tareas de la columna:', cleanErr);
   }
 
   const { error } = await supabase.from('columns').delete().eq('id', columnId);
   if (error) {
-    throw new Error(`Error al eliminar columna en Supabase: ${error.message}`);
+    throw new Error(`Error al eliminar columna: ${error.message}`);
   }
 }
 
 /**
- * Create a new card in Supabase first.
+ * Create a new card first (enforcing user_id for RLS).
  */
 export async function createCardInSupabase(
   columnId: string,
   text: string,
   position: number
 ): Promise<TaskCard> {
-  const { data, error } = await supabase
-    .from('cards')
-    .insert({
-      column_id: columnId,
-      text: text.trim(),
-      description: '',
-      completed: false,
-      color_tag: 'indigo',
-      position,
-      labels: [],
-      checklist: [],
-    })
-    .select()
-    .single();
+  const userId = await getAuthenticatedUserId();
+  const payload: Record<string, unknown> = {
+    column_id: columnId,
+    text: text.trim(),
+    description: '',
+    completed: false,
+    color_tag: 'indigo',
+    position,
+    labels: [],
+    checklist: [],
+  };
+  if (userId) payload.user_id = userId;
 
-  if (error || !data) {
-    throw new Error(`Error al crear tarjeta en Supabase: ${error?.message}`);
+  let { data, error } = await supabase.from('cards').insert(payload).select().single();
+
+  if (error && error.message?.includes('user_id')) {
+    delete payload.user_id;
+    const retry = await supabase.from('cards').insert(payload).select().single();
+    data = retry.data;
+    error = retry.error;
   }
 
-  const { dueDate, dueTime } = parseSupabaseDueDate(data.due_date);
+  if (error || !data) {
+    throw new Error(`Error al crear tarea: ${error?.message}`);
+  }
+
+  const { dueDate, dueTime } = parseServerDueDate(data.due_date);
 
   return {
     id: data.id,
@@ -452,6 +684,7 @@ export async function createCardInSupabase(
     dueTime,
     completed: Boolean(data.completed),
     colorTag: data.color_tag || 'indigo',
+    coverColor: data.cover_color || undefined,
     labels: data.labels || [],
     checklist: data.checklist || [],
     position: data.position ?? position,
@@ -459,7 +692,7 @@ export async function createCardInSupabase(
 }
 
 /**
- * Update a card in Supabase with full type safety (including color_tag!).
+ * Update a card with full type safety.
  */
 export async function updateCardInSupabase(card: TaskCard): Promise<void> {
   const dueDateFormatted = card.dueDate
@@ -482,23 +715,30 @@ export async function updateCardInSupabase(card: TaskCard): Promise<void> {
   };
   if (startDateFormatted) payload.start_date = startDateFormatted;
   if (card.assigneeId) payload.assignee_id = card.assigneeId;
+  if (card.coverColor !== undefined) payload.cover_color = card.coverColor || null;
 
   const { error } = await supabase.from('cards').update(payload).eq('id', card.id);
 
   if (error) {
-    if (error.message && (error.message.includes('start_date') || error.message.includes('assignee_id'))) {
+    if (
+      error.message &&
+      (error.message.includes('start_date') ||
+        error.message.includes('assignee_id') ||
+        error.message.includes('cover_color'))
+    ) {
       delete payload.start_date;
       delete payload.assignee_id;
+      delete payload.cover_color;
       const { error: retryErr } = await supabase.from('cards').update(payload).eq('id', card.id);
-      if (retryErr) throw new Error(`Error al actualizar tarjeta en Supabase: ${retryErr.message}`);
+      if (retryErr) throw new Error(`Error al actualizar tarea: ${retryErr.message}`);
       return;
     }
-    throw new Error(`Error al actualizar tarjeta en Supabase: ${error.message}`);
+    throw new Error(`Error al actualizar tarea: ${error.message}`);
   }
 }
 
 /**
- * Move a card to another column in Supabase and optionally update its position.
+ * Move a card to another column and optionally update its position.
  */
 export async function moveCardColumnInSupabase(
   cardId: string,
@@ -510,43 +750,36 @@ export async function moveCardColumnInSupabase(
     payload.position = newPosition;
   }
 
-  const { error } = await supabase
-    .from('cards')
-    .update(payload)
-    .eq('id', cardId);
+  const { error } = await supabase.from('cards').update(payload).eq('id', cardId);
 
   if (error) {
-    throw new Error(`Error al mover tarjeta en Supabase: ${error.message}`);
+    throw new Error(`Error al mover tarea: ${error.message}`);
   }
 }
 
 /**
- * Toggle completed state of a card in Supabase.
+ * Toggle completed state of a card.
  */
 export async function toggleCardCompleteInSupabase(cardId: string, completed: boolean): Promise<void> {
-  const { error } = await supabase
-    .from('cards')
-    .update({ completed })
-    .eq('id', cardId);
+  const { error } = await supabase.from('cards').update({ completed }).eq('id', cardId);
 
   if (error) {
-    throw new Error(`Error al actualizar estado en Supabase: ${error.message}`);
+    throw new Error(`Error al actualizar estado: ${error.message}`);
   }
 }
 
 /**
- * Delete a card from Supabase.
+ * Delete a card.
  */
 export async function deleteCardInSupabase(cardId: string): Promise<void> {
   const { error } = await supabase.from('cards').delete().eq('id', cardId);
   if (error) {
-    throw new Error(`Error al eliminar tarjeta en Supabase: ${error.message}`);
+    throw new Error(`Error al eliminar tarea: ${error.message}`);
   }
 }
 
 /**
  * Escucha en tiempo real sobre public:tasks y sobre las tablas cards, columns y boards.
- * Recarga automáticamente el estado del tablero cuando cualquier usuario conectado realice una modificación.
  */
 export function subscribeToRealtimeChanges(onUpdate: (payload?: unknown) => void): () => void {
   const channel = supabase
@@ -574,7 +807,7 @@ export function subscribeToRealtimeChanges(onUpdate: (payload?: unknown) => void
     )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
-        console.log('[Supabase Realtime] Conectado exitosamente al canal public:tasks');
+        console.log('[Realtime] Conectado exitosamente al canal public:tasks');
       }
     });
 
@@ -584,8 +817,7 @@ export function subscribeToRealtimeChanges(onUpdate: (payload?: unknown) => void
 }
 
 /**
- * Busca un tablero por código de invitación o ID en Supabase (o caché local),
- * registra opcionalmente al usuario actual como miembro del equipo, y devuelve el tablero completo.
+ * Busca un tablero por código de invitación o ID (o caché local).
  */
 export async function fetchBoardByInviteCodeOrId(
   codeOrId: string,
@@ -594,7 +826,6 @@ export async function fetchBoardByInviteCodeOrId(
   const cleanCode = codeOrId.trim();
   if (!cleanCode) return null;
 
-  // 1. Intentar buscar en Supabase por invite_code exacto o case-insensitive
   let b: any = null;
   try {
     const { data: byCode } = await supabase
@@ -604,10 +835,9 @@ export async function fetchBoardByInviteCodeOrId(
       .maybeSingle();
     b = byCode;
   } catch (err) {
-    console.warn('Error buscando por invite_code en Supabase:', err);
+    console.warn('Error buscando por código:', err);
   }
 
-  // 2. Intentar buscar por ID de tablero
   if (!b) {
     try {
       const { data: byId } = await supabase
@@ -621,7 +851,6 @@ export async function fetchBoardByInviteCodeOrId(
     }
   }
 
-  // 3. Intentar buscar por sufijo del código (ej. TASK-2100 -> sufijo 2100)
   if (!b) {
     const suffix = cleanCode.toUpperCase().replace(/^TASK-/, '');
     if (suffix.length >= 3) {
@@ -638,7 +867,6 @@ export async function fetchBoardByInviteCodeOrId(
     }
   }
 
-  // 4. Si no se encuentra en Supabase o estamos offline, buscar en los tableros iniciales / locales
   if (!b) {
     const localBoards = getInitialBoards();
     const localMatch = localBoards.find(
@@ -654,7 +882,6 @@ export async function fetchBoardByInviteCodeOrId(
     return null;
   }
 
-  // 5. Si se encontró en Supabase y se especificó un miembro, agregarlo al grupo de trabajo si no está
   if (currentMember) {
     try {
       const existingMembers: BoardMember[] = Array.isArray(b.members) ? [...b.members] : [];
@@ -669,11 +896,10 @@ export async function fetchBoardByInviteCodeOrId(
         b.members = updatedMembers;
       }
     } catch (memErr) {
-      console.warn('Error al registrar nuevo miembro en el tablero en Supabase:', memErr);
+      console.warn('Error al registrar nuevo miembro:', memErr);
     }
   }
 
-  // 6. Cargar columnas del tablero encontrado
   try {
     const { data: colsData, error: colsErr } = await supabase
       .from('columns')
@@ -694,8 +920,8 @@ export async function fetchBoardByInviteCodeOrId(
       if (cardsErr) throw cardsErr;
 
       const cards: TaskCard[] = (cardsData || []).map((k) => {
-        const { dueDate, dueTime } = parseSupabaseDueDate(k.due_date);
-        const { dueDate: startDate, dueTime: startTime } = parseSupabaseDueDate(k.start_date);
+        const { dueDate, dueTime } = parseServerDueDate(k.due_date);
+        const { dueDate: startDate, dueTime: startTime } = parseServerDueDate(k.start_date);
         return {
           id: k.id,
           columnId: c.id,
@@ -707,6 +933,7 @@ export async function fetchBoardByInviteCodeOrId(
           dueTime,
           completed: Boolean(k.completed),
           colorTag: k.color_tag || 'indigo',
+          coverColor: k.cover_color || undefined,
           assigneeId: k.assignee_id || undefined,
           labels: Array.isArray(k.labels) ? k.labels : [],
           checklist: Array.isArray(k.checklist) ? k.checklist : [],
@@ -720,7 +947,7 @@ export async function fetchBoardByInviteCodeOrId(
         boardId: b.id,
         name: c.name,
         position: c.position,
-        color: c.color || '#6366f1',
+        color: c.color || '#0079bf',
         cards,
       });
     }
@@ -729,7 +956,9 @@ export async function fetchBoardByInviteCodeOrId(
       id: b.id,
       name: b.name,
       description: b.description || '',
-      backgroundColor: b.background_color || '#0f172a',
+      backgroundColor: b.background_color || 'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+      workspaceName: b.workspace_name || 'Espacio de trabajo AJRC',
+      isStarred: Boolean(b.is_starred),
       columns,
       members: b.members || [],
       inviteCode: b.invite_code || `TASK-${b.id.slice(-4).toUpperCase()}`,

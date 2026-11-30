@@ -119,7 +119,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 type="text"
                 autoFocus
                 required
-                placeholder="Ej. Implementar vista móvil con Trello & Linear UX"
+                placeholder="Ej. Diseñar nueva vista móvil adaptable"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"

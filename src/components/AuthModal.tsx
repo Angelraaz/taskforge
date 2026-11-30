@@ -1,5 +1,17 @@
 import React, { useState } from 'react';
-import { X, LogIn, UserPlus, LogOut, CheckCircle2, Shield, AlertCircle, Database } from 'lucide-react';
+import {
+  X,
+  Mail,
+  Lock,
+  LogIn,
+  UserPlus,
+  LogOut,
+  CheckCircle2,
+  ShieldCheck,
+  AlertCircle,
+  Loader2,
+  UserCheck,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { UserSession } from '../types';
 
@@ -16,99 +28,133 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   currentUser,
   onUserChange,
 }) => {
-  if (!isOpen) return null;
-
-  const [isRegister, setIsRegister] = useState(false);
+  const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [infoMsg, setInfoMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
-  const handleEmailAuth = async (e: React.FormEvent) => {
+  if (!isOpen) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
-    setInfoMsg('');
-
-    if (!email.trim() || !password) {
-      setErrorMsg('Por favor introduce tu correo y contraseña.');
-      return;
-    }
-
-    if (password.length < 6) {
-      setErrorMsg('La contraseña debe tener mínimo 6 caracteres.');
-      return;
-    }
-
-    setLoading(true);
+    setSuccessMsg('');
+    setIsLoading(true);
 
     try {
-      if (isRegister) {
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-        });
-        if (error) throw error;
-        if (data.user) {
-          onUserChange({
-            id: data.user.id,
-            email: data.user.email || email.trim(),
-          });
-          setInfoMsg('¡Cuenta registrada exitosamente en Supabase!');
-          setTimeout(() => onClose(), 1200);
-        }
-      } else {
+      if (isLogin) {
         const { data, error } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
         });
-        if (error) throw error;
+
+        if (error) {
+          throw new Error(
+            error.message.includes('Invalid login')
+              ? 'Correo o contraseña incorrectos.'
+              : error.message
+          );
+        }
+
         if (data.user) {
-          onUserChange({
-            id: data.user.id,
-            email: data.user.email || email.trim(),
-          });
-          setInfoMsg('¡Sesión iniciada con éxito en Supabase!');
-          setTimeout(() => onClose(), 1200);
+          onUserChange({ id: data.user.id, email: data.user.email || email.trim() });
+          setSuccessMsg('¡Sesión iniciada correctamente!');
+          setTimeout(() => {
+            onClose();
+          }, 900);
+        }
+      } else {
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+        });
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        if (data.user) {
+          if (data.session) {
+            onUserChange({ id: data.user.id, email: data.user.email || email.trim() });
+            setSuccessMsg('¡Cuenta registrada y conectada!');
+            setTimeout(() => {
+              onClose();
+            }, 900);
+          } else {
+            setSuccessMsg(
+              'Cuenta creada. Revisa tu bandeja de entrada para confirmar tu correo o inicia sesión.'
+            );
+            setIsLogin(true);
+          }
         }
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al procesar la autenticación';
-      setErrorMsg(message);
+      const msg = err instanceof Error ? err.message : 'Error de autenticación';
+      setErrorMsg(msg);
     } finally {
-      setLoading(false);
+      setIsLoading(false);
     }
   };
 
-  const handleSignOut = async () => {
+  const handleGoogleServerAuth = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setIsLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
+      if (error) {
+        throw error;
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo iniciar sesión con Google.';
+      setErrorMsg(msg);
+      setIsLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setIsLoading(true);
     try {
       await supabase.auth.signOut();
       onUserChange(null);
       onClose();
-    } catch (err) {
-      console.warn('Error al cerrar sesión:', err);
+    } catch (err: unknown) {
+      console.error('Error al cerrar sesión:', err);
+    } finally {
+      setIsLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
         {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
+        <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-indigo-600 text-white flex items-center justify-center font-bold shadow-md shadow-emerald-500/20">
-              <Database className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-[#0079bf] text-white flex items-center justify-center font-bold shadow-sm">
+              <UserCheck className="w-5 h-5" />
             </div>
             <div>
               <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                {currentUser ? 'Cuenta de Usuario' : isRegister ? 'Crear Cuenta' : 'Iniciar Sesión'}
+                Mi Cuenta
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Supabase: Fuente de la verdad
+                Sincronización privada protegida por usuario (RLS)
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
@@ -116,129 +162,206 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-4 sm:p-6 space-y-4">
+        {/* Body */}
+        <div className="p-6">
           {currentUser ? (
             <div className="space-y-4">
-              <div className="p-3.5 bg-emerald-50/60 dark:bg-emerald-950/30 rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-emerald-500 text-white font-bold flex items-center justify-center flex-shrink-0 shadow-sm">
-                  {currentUser.email.slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-3">
+                <CheckCircle2 className="w-6 h-6 text-emerald-500 flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">
+                    Sesión Activa
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                     {currentUser.email}
                   </p>
-                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5 font-medium">
-                    <CheckCircle2 className="w-3.5 h-3.5 inline" />
-                    Sincronizado con Supabase Cloud
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                    ID: {currentUser.id}
                   </p>
                 </div>
               </div>
 
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200/60 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <p className="font-semibold text-slate-800 dark:text-slate-200">
-                  Fuente de verdad activa:
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Todas las modificaciones se envían y validan primero en la base de datos PostgreSQL de Supabase.
-                </p>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                <ShieldCheck className="w-4 h-4 text-[#0079bf] flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-slate-800 dark:text-slate-100">
+                    Seguridad Row Level Security (RLS) Activa
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Tus tableros y tareas están protegidos por la política{' '}
+                    <code className="font-mono text-[10px] bg-slate-200/70 dark:bg-slate-700 px-1 rounded">
+                      auth.uid() = user_id
+                    </code>{' '}
+                    para tu cuenta.
+                  </p>
+                </div>
               </div>
 
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="w-full py-2.5 px-4 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                onClick={handleLogout}
+                disabled={isLoading}
+                className="w-full py-2.5 px-4 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 font-semibold rounded-xl border border-rose-200 dark:border-rose-800/60 transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50"
               >
-                <LogOut className="w-4 h-4" />
-                Cerrar Sesión
+                {isLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogOut className="w-4 h-4" />
+                )}
+                <span>Cerrar Sesión</span>
               </button>
             </div>
           ) : (
-            <form onSubmit={handleEmailAuth} className="space-y-3.5">
-              {errorMsg && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-
-              {infoMsg && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                  <span>{infoMsg}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Correo Electrónico
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="usuario@ejemplo.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full text-xs px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Contraseña
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Mínimo 6 caracteres"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full text-xs px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
-                />
-              </div>
-
+            <div className="space-y-4">
+              {/* Google Sign-In Button */}
               <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-2"
+                type="button"
+                onClick={handleGoogleServerAuth}
+                disabled={isLoading}
+                className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-xs flex items-center justify-center gap-2.5 shadow-xs transition-all active:scale-[0.99] disabled:opacity-50"
               >
-                {loading ? (
-                  <span>Procesando en Supabase...</span>
-                ) : isRegister ? (
-                  <>
-                    <UserPlus className="w-4 h-4" />
-                    Registrar Cuenta en Supabase
-                  </>
-                ) : (
-                  <>
-                    <LogIn className="w-4 h-4" />
-                    Iniciar Sesión
-                  </>
-                )}
+                <svg
+                  className="w-4 h-4 flex-shrink-0"
+                  viewBox="0 0 48 48"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
+                <span>Continuar con Google</span>
               </button>
 
-              <div className="pt-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRegister(!isRegister);
-                    setErrorMsg('');
-                    setInfoMsg('');
-                  }}
-                  className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-                >
-                  {isRegister
-                    ? '¿Ya tienes cuenta? Inicia sesión aquí'
-                    : '¿No tienes cuenta aún? Regístrate en Supabase'}
-                </button>
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                <span className="flex-shrink mx-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  o con tu correo
+                </span>
+                <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
               </div>
 
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Conectado a la instancia Supabase (<code className="text-[10px] text-slate-500">yssttxgbzcotsdcyxcnb</code>).
-                </p>
-              </div>
-            </form>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {/* Toggle Tabs */}
+                <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLogin(true);
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                      isLogin
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                    }`}
+                  >
+                    Iniciar Sesión
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLogin(false);
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+                      !isLogin
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                    }`}
+                  >
+                    Crear Cuenta
+                  </button>
+                </div>
+
+                {/* Email */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Correo electrónico
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      disabled={isLoading}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="tu@correo.com"
+                      className="w-full text-sm pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:border-[#0079bf] focus:ring-2 focus:ring-sky-500/20 outline-none transition-all disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                {/* Password */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Contraseña
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      disabled={isLoading}
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full text-sm pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white focus:border-[#0079bf] focus:ring-2 focus:ring-sky-500/20 outline-none transition-all disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                {errorMsg && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2 border border-rose-200 dark:border-rose-900/50">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                {successMsg && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2 border border-emerald-200 dark:border-emerald-900/50">
+                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-2.5 px-4 bg-[#0079bf] hover:bg-[#026aa7] text-white font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-60"
+                >
+                  {isLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isLogin ? (
+                    <>
+                      <LogIn className="w-4 h-4" />
+                      <span>Iniciar Sesión</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4" />
+                      <span>Crear Cuenta</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            </div>
           )}
         </div>
       </div>

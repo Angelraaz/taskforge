@@ -1,42 +1,45 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
-  Printer,
   Trash2,
-  Layout,
-  CheckCircle2,
   Palette,
+  LayoutGrid,
   Plus,
-  FolderKanban,
-  Settings2,
   Check,
-  Copy,
-  ExternalLink,
-  Share2,
+  ShieldCheck,
+  Star,
+  Briefcase,
+  Upload,
+  Image as ImageIcon,
+  Loader2,
 } from 'lucide-react';
 import { Board } from '../types';
+import { TRELLO_BACKGROUNDS, TRELLO_WORKSPACES } from '../lib/trelloTemplates';
+import {
+  compressDeviceImageToCssUrl,
+  getBoardBackgroundStyle,
+  isImageBackground,
+} from '../lib/boardBackground';
 
 interface BoardSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   boards: Board[];
   activeBoardId: string;
-  onSelectBoard: (boardId: string) => void;
+  onSelectBoard: (id: string) => void;
   onNewBoard: () => void;
   board: Board;
-  onSaveBoard: (boardId: string, name: string, description: string, color: string) => void;
+  onSaveBoard: (
+    boardId: string,
+    name: string,
+    description: string,
+    color: string,
+    workspaceName?: string,
+    isStarred?: boolean
+  ) => void;
   onDeleteBoard: (boardId: string) => void;
   canDelete: boolean;
 }
-
-const THEME_OPTIONS = [
-  { id: 'slate', name: 'Obsidiana / Slate', bg: '#0f172a' },
-  { id: 'indigo', name: 'Índigo Profundo', bg: '#1e1b4b' },
-  { id: 'zinc', name: 'Grafito Minimalista', bg: '#18181b' },
-  { id: 'blue', name: 'Azul Marino', bg: '#1a2942' },
-  { id: 'teal', name: 'Turquesa', bg: '#042f2e' },
-  { id: 'neutral', name: 'Neutro Claro', bg: '#f8fafc' },
-];
 
 export const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
   isOpen,
@@ -50,354 +53,418 @@ export const BoardSettingsModal: React.FC<BoardSettingsModalProps> = ({
   onDeleteBoard,
   canDelete,
 }) => {
+  const [name, setName] = useState(board.name);
+  const [description, setDescription] = useState(board.description);
+  const [bgColor, setBgColor] = useState(
+    board.backgroundColor || TRELLO_BACKGROUNDS[0].value
+  );
+  const [workspaceName, setWorkspaceName] = useState(
+    board.workspaceName || TRELLO_WORKSPACES[0].name
+  );
+  const [isStarred, setIsStarred] = useState(Boolean(board.isStarred));
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setName(board.name);
+    setDescription(board.description);
+    setBgColor(board.backgroundColor || TRELLO_BACKGROUNDS[0].value);
+    setWorkspaceName(board.workspaceName || TRELLO_WORKSPACES[0].name);
+    setIsStarred(Boolean(board.isStarred));
+    setImageError(null);
+    setConfirmDeleteId(null);
+  }, [board]);
+
   if (!isOpen) return null;
 
-  const [activeTab, setActiveTab] = useState<'boards' | 'settings'>('boards');
-  const [name, setName] = useState(board.name);
-  const [description, setDescription] = useState(board.description || '');
-  const [backgroundColor, setBackgroundColor] = useState(board.backgroundColor || '#0f172a');
-  const [copied, setCopied] = useState(false);
-
-  const appUrl = typeof window !== 'undefined' ? window.location.href : '';
-
-  const handleCopyUrl = async () => {
+  const handleDeviceImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageError(null);
+    setIsUploadingImage(true);
     try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(appUrl);
-      }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // fallback
+      const cssUrl = await compressDeviceImageToCssUrl(file);
+      setBgColor(cssUrl);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'No se pudo cargar la imagen.';
+      setImageError(msg);
+    } finally {
+      setIsUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  // Stats
-  let totalCards = 0;
-  let completedCards = 0;
-  board.columns.forEach((col) => {
-    totalCards += col.cards.length;
-    col.cards.forEach((card) => {
-      if (card.completed) completedCards++;
-    });
-  });
-
-  const completionRate = totalCards > 0 ? Math.round((completedCards / totalCards) * 100) : 0;
-
-  const handlePrint = () => {
-    onClose();
-    setTimeout(() => {
-      window.print();
-    }, 200);
-  };
-
-  const handleSave = () => {
-    onSaveBoard(board.id, name.trim() || board.name, description.trim(), backgroundColor);
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onSaveBoard(
+      board.id,
+      name.trim(),
+      description.trim(),
+      bgColor,
+      workspaceName,
+      isStarred
+    );
     onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-md max-h-[92vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+      <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-cyan-500 text-white flex items-center justify-center font-bold shadow-md shadow-indigo-500/20">
-              <Settings2 className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-[#0079bf] text-white flex items-center justify-center font-bold shadow-sm">
+              <LayoutGrid className="w-5 h-5" />
             </div>
             <div>
               <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                Gestión de Tableros
+                Tableros y Ajustes del Espacio
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Cambia de proyecto o personaliza
+                Cambia de tablero, personaliza el fondo o edita el proyecto
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Navigation Tabs inside modal */}
-        <div className="px-4 sm:px-6 pt-3">
-          <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800/70 rounded-xl">
-            <button
-              onClick={() => setActiveTab('boards')}
-              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
-                activeTab === 'boards'
-                  ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <FolderKanban className="w-4 h-4" />
-              Tus Tableros ({boards.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('settings')}
-              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-all ${
-                activeTab === 'settings'
-                  ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Layout className="w-4 h-4" />
-              Ajustes del Tablero
-            </button>
-          </div>
-        </div>
+        {/* Body */}
+        <div className="p-4 sm:p-6 space-y-5 overflow-y-auto custom-scroll flex-1">
+          {/* Board Switcher Section */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Tus Tableros ({boards.length})
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  onNewBoard();
+                  onClose();
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0079bf] hover:bg-[#026aa7] text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nuevo Tablero
+              </button>
+            </div>
 
-        {/* Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 custom-scroll flex-1">
-          {activeTab === 'boards' ? (
-            <div className="space-y-3">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Selecciona un tablero para abrirlo o crea uno nuevo:
-              </p>
-
-              {/* Boards List */}
-              <div className="space-y-2">
-                {boards.map((b) => {
-                  const isActive = b.id === activeBoardId;
-                  const total = b.columns.reduce((acc, col) => acc + col.cards.length, 0);
-                  return (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto custom-scroll p-1">
+              {boards.map((b) => {
+                const isActive = b.id === activeBoardId;
+                const isConfirming = confirmDeleteId === b.id;
+                return (
+                  <div
+                    key={b.id}
+                    className={`flex items-center justify-between gap-1.5 p-2 rounded-xl border transition-all ${
+                      isActive
+                        ? 'bg-sky-50 dark:bg-sky-950/40 border-[#0079bf] text-[#0079bf] dark:text-sky-300 font-bold shadow-xs'
+                        : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
                     <button
-                      key={b.id}
                       type="button"
                       onClick={() => {
                         onSelectBoard(b.id);
                         onClose();
                       }}
-                      className={`w-full p-3.5 rounded-xl border flex items-center justify-between text-left transition-all ${
-                        isActive
-                          ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/40 ring-1 ring-indigo-500'
-                          : 'border-slate-200 dark:border-slate-750 bg-slate-50/50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                            {b.name}
-                          </span>
-                          {isActive && (
-                            <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-100 dark:bg-indigo-900/60 px-2 py-0.5 rounded-full">
-                              Activo
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          {b.columns.length} columnas · {total} tareas
-                        </p>
-                      </div>
+                      <span
+                        className="w-5 h-3.5 rounded-xs flex-shrink-0 border border-black/10"
+                        style={getBoardBackgroundStyle(b.backgroundColor)}
+                      />
+                      <span className="text-xs truncate">{b.name}</span>
+                    </button>
 
-                      {isActive ? (
-                        <Check className="w-5 h-5 text-indigo-600 dark:text-indigo-400 flex-shrink-0" />
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      {isActive && !isConfirming && (
+                        <Check className="w-3.5 h-3.5 text-[#0079bf]" />
+                      )}
+                      {isConfirming ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteBoard(b.id);
+                              setConfirmDeleteId(null);
+                              if (b.id === board.id) onClose();
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold hover:bg-rose-700"
+                          >
+                            Sí
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-semibold"
+                          >
+                            No
+                          </button>
+                        </>
                       ) : (
-                        <span className="text-xs font-semibold text-slate-400">Abrir</span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(b.id)}
+                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+                          title={`Eliminar tablero "${b.name}"`}
+                          aria-label={`Eliminar tablero ${b.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <hr className="border-slate-100 dark:border-slate-800" />
+
+          {/* Current Board Details Form */}
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Configuración de: {board.name}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setIsStarred(!isStarred)}
+                className={`flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+                  isStarred
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                <Star className={`w-3.5 h-3.5 ${isStarred ? 'fill-amber-400 text-amber-500' : ''}`} />
+                <span>{isStarred ? 'Destacado' : 'Destacar'}</span>
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                Nombre del Tablero
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full text-sm font-semibold px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-[#0079bf]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
+                <Briefcase className="w-3.5 h-3.5 text-[#0079bf]" />
+                Espacio de trabajo
+              </label>
+              <select
+                value={workspaceName}
+                onChange={(e) => setWorkspaceName(e.target.value)}
+                className="w-full text-xs font-semibold px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-[#0079bf]"
+              >
+                {TRELLO_WORKSPACES.map((ws) => (
+                  <option key={ws.id} value={ws.name}>
+                    {ws.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                Descripción
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Propósito u objetivos de este proyecto..."
+                className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-[#0079bf] resize-none"
+              />
+            </div>
+
+            {/* Board Background Picker */}
+            <div className="space-y-3">
+              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-[#0079bf]" />
+                Fondo del Tablero
+              </label>
+
+              <div className="grid grid-cols-4 gap-2">
+                {TRELLO_BACKGROUNDS.map((c) => {
+                  const isSelected = bgColor === c.value || bgColor === c.previewColor;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setImageError(null);
+                        setBgColor(c.value);
+                      }}
+                      className={`h-11 rounded-xl border-2 transition-all relative overflow-hidden ${
+                        isSelected
+                          ? 'border-[#0079bf] ring-2 ring-sky-400/50 scale-105'
+                          : 'border-transparent hover:scale-102 opacity-90 hover:opacity-100'
+                      }`}
+                      style={{ background: c.value }}
+                      title={c.name}
+                    >
+                      {isSelected && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/20">
+                          <Check className="w-4 h-4 text-white stroke-[3]" />
+                        </span>
                       )}
                     </button>
                   );
                 })}
               </div>
 
-              {/* New Board button */}
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  setTimeout(() => onNewBoard(), 100);
-                }}
-                className="w-full py-3 px-4 rounded-xl border-2 border-dashed border-indigo-300 dark:border-indigo-700 hover:border-indigo-500 bg-indigo-50/30 dark:bg-indigo-950/20 text-indigo-600 dark:text-indigo-400 text-xs font-bold flex items-center justify-center gap-2 transition-colors mt-2"
-              >
-                <Plus className="w-4 h-4" />
-                Crear Nuevo Tablero
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {/* Stats Box */}
-              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200/60 dark:border-slate-700/60 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <div className="text-lg font-bold text-slate-900 dark:text-white">
-                    {board.columns.length}
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-semibold uppercase">Columnas</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold text-indigo-600 dark:text-indigo-400">
-                    {totalCards}
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-semibold uppercase">Tarjetas</div>
-                </div>
-                <div>
-                  <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                    {completionRate}%
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-semibold uppercase">Progreso</div>
-                </div>
-              </div>
-
-              {/* Name input */}
-              <div>
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Nombre del Tablero
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              {/* Description */}
-              <div>
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Descripción o Propósito
-                </label>
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={2}
-                  placeholder="Descripción breve..."
-                  className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              {/* Background color choice */}
-              <div>
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">
-                  <span className="flex items-center gap-1.5">
-                    <Palette className="w-3.5 h-3.5 text-indigo-500" />
-                    Color de Fondo
+              {/* Device Image Background Uploader */}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#0079bf]" />
+                    Imagen de fondo desde tu dispositivo
                   </span>
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {THEME_OPTIONS.map((theme) => (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      onClick={() => setBackgroundColor(theme.bg)}
-                      className={`p-2 rounded-xl border text-xs font-medium flex items-center gap-2 transition-all ${
-                        backgroundColor === theme.bg
-                          ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 ring-1 ring-indigo-500'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <span
-                        className="w-3.5 h-3.5 rounded-full border border-slate-400/30 flex-shrink-0"
-                        style={{ backgroundColor: theme.bg }}
-                      />
-                      <span className="truncate text-[11px]">{theme.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
 
-              {/* URL & Sharing */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  <span className="flex items-center gap-1.5">
-                    <Share2 className="w-3.5 h-3.5 text-indigo-500" />
-                    Enlace de la Aplicación (URL)
-                  </span>
-                </label>
-                <div className="flex items-center gap-2">
                   <input
-                    type="text"
-                    readOnly
-                    value={appUrl}
-                    className="flex-1 text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 select-all outline-none"
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleDeviceImageUpload}
+                    className="hidden"
                   />
+
                   <button
                     type="button"
-                    onClick={handleCopyUrl}
-                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
+                    disabled={isUploadingImage}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg bg-[#0079bf] hover:bg-[#026aa7] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
                   >
-                    {copied ? (
+                    {isUploadingImage ? (
                       <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>¡Copiado!</span>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Procesando...</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copiar</span>
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Subir imagen</span>
                       </>
                     )}
                   </button>
                 </div>
-              </div>
 
-              {/* Supabase Backend Status */}
-              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-800/60 text-xs space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 font-bold text-emerald-950 dark:text-emerald-200">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                    <span>Backend: Supabase (Fuente de la Verdad)</span>
+                {isImageBackground(bgColor) && (
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className="w-16 h-10 rounded-lg border border-slate-300 dark:border-slate-600 flex-shrink-0 shadow-xs"
+                        style={getBoardBackgroundStyle(bgColor)}
+                      />
+                      <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 truncate">
+                        Imagen personalizada seleccionada
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBgColor(TRELLO_BACKGROUNDS[0].value)}
+                      className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline flex-shrink-0"
+                    >
+                      Quitar imagen
+                    </button>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
-                    PostgreSQL
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Las mutaciones se envían primero a Supabase y, tras confirmar el éxito, se actualiza el estado y la memoria caché.
-                </p>
-                <div className="text-[10px] text-slate-400 font-mono">
-                  Instancia: yssttxgbzcotsdcyxcnb.supabase.co
-                </div>
+                )}
+
+                {imageError && (
+                  <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                    {imageError}
+                  </p>
+                )}
               </div>
+            </div>
 
-              {/* Print and delete actions */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400"
-                >
-                  <Printer className="w-4 h-4" />
-                  Imprimir tablero
-                </button>
-
-                {canDelete && (
+            {/* Delete Section */}
+            {(canDelete || boards.length >= 1) && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-500">
+                  <span className="font-semibold text-rose-500 block">Eliminar Tablero</span>
+                  <span>Esta acción eliminará todas sus listas y tarjetas</span>
+                </div>
+                {confirmDeleteId === board.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteBoard(board.id);
+                        setConfirmDeleteId(null);
+                        onClose();
+                      }}
+                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition-colors"
+                    >
+                      Confirmar eliminación
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-semibold rounded-xl"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (confirm(`¿Estás seguro de eliminar el tablero "${board.name}"?`)) {
-                        onDeleteBoard(board.id);
-                        onClose();
-                      }
-                    }}
-                    className="flex items-center gap-1 text-xs font-semibold text-rose-500 hover:text-rose-600"
+                    onClick={() => setConfirmDeleteId(board.id)}
+                    className="px-3 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 text-xs font-semibold rounded-xl border border-rose-200 dark:border-rose-800 flex items-center gap-1.5 transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Eliminar tablero
                   </button>
                 )}
               </div>
-            </div>
-          )}
-        </div>
+            )}
 
-        {/* Footer */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900"
-          >
-            Cerrar
-          </button>
-          {activeTab === 'settings' && (
-            <button
-              onClick={handleSave}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow-sm"
-            >
-              Guardar Cambios
-            </button>
-          )}
+            {/* Auto-Save Note */}
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 flex items-center gap-2.5 text-xs">
+              <ShieldCheck className="w-4 h-4 text-[#0079bf] flex-shrink-0" />
+              <div className="text-slate-600 dark:text-slate-300">
+                <span className="font-bold">Guardado Automático:</span>{' '}
+                <span className="text-slate-500 dark:text-slate-400">
+                  Cada cambio se guarda automáticamente bajo tu cuenta.
+                </span>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-[#0079bf] hover:bg-[#026aa7] text-white text-xs font-semibold rounded-xl shadow-sm"
+              >
+                Guardar Cambios
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

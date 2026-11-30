@@ -24,6 +24,7 @@ import {
   fetchAuthoritativeBoards,
   cacheBoardsLocally,
   createBoardInSupabase,
+  createBoardFromTemplateInSupabase,
   updateBoardInSupabase,
   deleteBoardInSupabase,
   createColumnInSupabase,
@@ -37,10 +38,16 @@ import {
   subscribeToRealtimeChanges,
   fetchBoardByInviteCodeOrId,
 } from './lib/supabaseService';
+import {
+  TRELLO_WORKSPACES,
+  TrelloTemplate,
+  buildBoardFromTemplate,
+} from './lib/trelloTemplates';
 
 // Components
 import { Header, SyncStatus } from './components/Header';
 import { NavigationTabs } from './components/NavigationTabs';
+import { TrelloSidebar } from './components/TrelloSidebar';
 import { BoardView } from './components/BoardView';
 import { CalendarView } from './components/CalendarView';
 import { TimelineView } from './components/TimelineView';
@@ -54,7 +61,9 @@ import { BoardSettingsModal } from './components/BoardSettingsModal';
 import { AuthModal } from './components/AuthModal';
 import { WorkgroupModal } from './components/WorkgroupModal';
 import { QuickAddModal } from './components/QuickAddModal';
-import { Hammer, AlertCircle, RefreshCw } from 'lucide-react';
+import { TemplatesModal } from './components/TemplatesModal';
+import { SplitHammerIcon, TaskForgeWordmark } from './components/BrandMark';
+import { AlertCircle, RefreshCw, X } from 'lucide-react';
 
 export default function App() {
   const { themeMode, setThemeMode } = useTheme();
@@ -65,11 +74,15 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('synced');
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // App State: populated strictly from authoritative source
+  // App State
   const [boards, setBoards] = useState<Board[]>([]);
   const [activeBoardId, setActiveBoardId] = useState<string>('');
   const [activeView, setActiveView] = useState<ViewMode>('tablero');
   const [boardLayout, setBoardLayout] = useState<BoardLayoutMode>('horizontal');
+  const [activeWorkspace, setActiveWorkspace] = useState<string>(TRELLO_WORKSPACES[0].name);
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
 
   // Modals state
   const [selectedCard, setSelectedCard] = useState<TaskCard | null>(null);
@@ -80,20 +93,24 @@ export default function App() {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isWorkgroupOpen, setIsWorkgroupOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
+  const [pendingCalendarCard, setPendingCalendarCard] = useState<TaskCard | null>(null);
+
+  // New board inline modal state (replaces window.prompt)
+  const [isNewBoardPromptOpen, setIsNewBoardPromptOpen] = useState(false);
+  const [newBoardNameInput, setNewBoardNameInput] = useState('');
 
   // Notifications
   const [notificationConfig, setNotificationConfig] = useState<NotificationSettings>(() =>
     getNotificationSettings()
   );
 
-  // Save notification preferences
   useEffect(() => {
     saveNotificationSettings(notificationConfig);
   }, [notificationConfig]);
 
   /**
-   * 1. SINGLE SOURCE OF TRUTH: Fetch fresh authoritative data from Supabase.
-   * LocalStorage is NEVER allowed to overwrite fresh cloud data.
+   * 1. SINGLE SOURCE OF TRUTH: Fetch fresh authoritative data.
    */
   const loadAuthoritativeData = useCallback(async (userId: string) => {
     setSyncStatus('saving');
@@ -109,15 +126,15 @@ export default function App() {
       }
       setSyncStatus('synced');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al conectar con Supabase';
-      console.error('Error al cargar tableros autoritativos de Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al conectar y cargar datos';
+      console.error('Error al cargar tableros:', err);
       setSyncStatus('error');
       setSyncError(msg);
     }
   }, []);
 
   /**
-   * Initialize Session & Supabase Auth Listener on Mount
+   * Initialize Session & Auth Listener on Mount
    */
   useEffect(() => {
     let mounted = true;
@@ -133,12 +150,11 @@ export default function App() {
         if (session?.user) {
           const user: UserSession = {
             id: session.user.id,
-            email: session.user.email || 'usuario@supabase.co',
+            email: session.user.email || 'usuario@taskforge.app',
           };
           setCurrentUser(user);
           await loadAuthoritativeData(user.id);
         } else {
-          // Guest mode: load local guest state only when unauthenticated
           setCurrentUser(null);
           const localInitial = getInitialBoards();
           setBoards(localInitial);
@@ -160,7 +176,6 @@ export default function App() {
 
     initSession();
 
-    // Listen to Supabase auth state changes
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
@@ -169,7 +184,7 @@ export default function App() {
       if (event === 'SIGNED_IN' && session?.user) {
         const user: UserSession = {
           id: session.user.id,
-          email: session.user.email || 'usuario@supabase.co',
+          email: session.user.email || 'usuario@taskforge.app',
         };
         setCurrentUser(user);
         setIsLoadingAuth(true);
@@ -191,10 +206,7 @@ export default function App() {
   }, [loadAuthoritativeData]);
 
   /**
-   * ESCUCHA EN TIEMPO REAL (Supabase Realtime):
-   * Se suscribe al canal 'public:tasks' (tablas cards, columns, boards)
-   * y recarga automáticamente el estado del tablero en pantalla cuando cualquier
-   * usuario conectado realice una modificación.
+   * ESCUCHA EN TIEMPO REAL
    */
   useEffect(() => {
     if (!currentUser) return;
@@ -225,7 +237,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Check for ?board=TASK-XXXX in URL parameters to automatically join or open board
+  // Check for ?board=TASK-XXXX in URL parameters
   useEffect(() => {
     if (isLoadingAuth) return;
     const urlParams = new URLSearchParams(window.location.search);
@@ -235,12 +247,10 @@ export default function App() {
     }
   }, [isLoadingAuth]);
 
-  // Active Board
   const activeBoard = useMemo(() => {
     return boards.find((b) => b.id === activeBoardId) || boards[0] || null;
   }, [boards, activeBoardId]);
 
-  // Overall Task Count & Alert Badge calculation
   const { totalCards, completedCards, alertCount } = useMemo(() => {
     let total = 0;
     let completed = 0;
@@ -264,7 +274,7 @@ export default function App() {
     return { totalCards: total, completedCards: completed, alertCount: alerts };
   }, [boards]);
 
-  // Periodic deadline alarm checker (every 60s)
+  // Periodic deadline alarm checker
   useEffect(() => {
     const checkDeadlines = () => {
       if (!notificationConfig.enabled) return;
@@ -288,7 +298,7 @@ export default function App() {
                   if (notificationConfig.sound) playAlertChime();
                   if ('Notification' in window && Notification.permission === 'granted') {
                     try {
-                      new Notification('⚠️ Alerta de Tarea - TaskForge', {
+                      new Notification('Alerta de Tarea - TaskForge', {
                         body: `"${card.text}" vence hoy (${card.dueTime || 'Hoy'})`,
                         icon: '/icon.svg',
                       });
@@ -315,7 +325,7 @@ export default function App() {
   }, [boards, notificationConfig]);
 
   // =====================================================================
-  // 3. ROBUST ASYNC MUTATION FUNCTIONS: Supabase First -> Confirm -> Local
+  // MUTATION FUNCTIONS (Remote First -> Confirm -> Local)
   // =====================================================================
 
   const handleAddColumn = async (name: string) => {
@@ -325,14 +335,11 @@ export default function App() {
 
     try {
       if (currentUser) {
-        // Send first to Supabase
         const newCol = await createColumnInSupabase(
           activeBoard.id,
           name,
           activeBoard.columns.length
         );
-
-        // Update local state strictly upon confirmed success
         setBoards((prev) => {
           const updated = prev.map((b) =>
             b.id === activeBoard.id ? { ...b, columns: [...b.columns, newCol] } : b
@@ -341,13 +348,12 @@ export default function App() {
           return updated;
         });
       } else {
-        // Guest mode fallback
         const guestCol: BoardColumn = {
           id: 'col-' + Date.now(),
           boardId: activeBoard.id,
           name: name.trim(),
           position: activeBoard.columns.length,
-          color: '#6366f1',
+          color: '#0079bf',
           cards: [],
         };
         setBoards((prev) => {
@@ -360,11 +366,9 @@ export default function App() {
       }
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al crear columna en Supabase';
-      console.error('Error al crear columna en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al crear lista';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo guardar la columna en Supabase: ${msg}`);
     }
   };
 
@@ -375,10 +379,7 @@ export default function App() {
 
     try {
       if (currentUser) {
-        // Send first to Supabase
         await updateColumnInSupabase(columnId, { name });
-
-        // Update local state upon confirmed success
         setBoards((prev) => {
           const updated = prev.map((b) =>
             b.id === activeBoard.id
@@ -411,27 +412,21 @@ export default function App() {
       }
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al actualizar columna en Supabase';
-      console.error('Error al actualizar columna en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al actualizar lista';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo actualizar la columna en Supabase: ${msg}`);
     }
   };
 
   const handleDeleteColumn = async (columnId: string) => {
     if (!activeBoard) return;
-    if (!confirm('¿Eliminar esta columna y todas sus tareas asociadas?')) return;
 
     setSyncStatus('saving');
     setSyncError(null);
 
     try {
       if (currentUser) {
-        // Send first to Supabase
         await deleteColumnInSupabase(columnId);
-
-        // Update local state upon confirmed success
         setBoards((prev) => {
           const updated = prev.map((b) =>
             b.id === activeBoard.id
@@ -454,11 +449,9 @@ export default function App() {
       }
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al eliminar columna en Supabase';
-      console.error('Error al eliminar columna en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al eliminar lista';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo eliminar la columna en Supabase: ${msg}`);
     }
   };
 
@@ -471,12 +464,10 @@ export default function App() {
     const targetIndex = direction === 'left' ? currentIndex - 1 : currentIndex + 1;
     if (targetIndex < 0 || targetIndex >= cols.length) return;
 
-    // Swap columns
     const temp = cols[currentIndex];
     cols[currentIndex] = cols[targetIndex];
     cols[targetIndex] = temp;
 
-    // Recalculate position
     const reorderedCols = cols.map((col, idx) => ({ ...col, position: idx }));
 
     setBoards((prev) => {
@@ -494,7 +485,7 @@ export default function App() {
           await updateColumnInSupabase(col.id, { name: col.name, position: col.position });
         }
       } catch (err) {
-        console.warn('Error updating column order in Supabase:', err);
+        console.warn('Error al reordenar listas:', err);
       }
     }
   };
@@ -519,7 +510,7 @@ export default function App() {
       try {
         await updateColumnInSupabase(columnId, { color });
       } catch (err) {
-        console.warn('Error updating column color in Supabase:', err);
+        console.warn('Error al actualizar color de lista:', err);
       }
     }
   };
@@ -545,7 +536,6 @@ export default function App() {
         const targetCol = activeBoard.columns.find((c) => c.id === columnId);
         const position = targetCol ? targetCol.cards.length : 0;
 
-        // 1. Send first to Supabase
         let createdCard = await createCardInSupabase(columnId, text, position);
 
         if (details) {
@@ -561,7 +551,6 @@ export default function App() {
           await updateCardInSupabase(createdCard);
         }
 
-        // 2. Update local state strictly upon confirmed success
         setBoards((prev) => {
           const updated = prev.map((b) =>
             b.id === activeBoard.id
@@ -612,11 +601,9 @@ export default function App() {
       }
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al crear tarjeta en Supabase';
-      console.error('Error al crear tarjeta en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al crear tarea';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo guardar la tarea en Supabase: ${msg}`);
     }
   };
 
@@ -627,97 +614,55 @@ export default function App() {
 
     try {
       if (currentUser) {
-        // 1. Send first to Supabase
         await updateCardInSupabase(updatedCard);
-
-        // 2. Update local state upon confirmed success
-        setBoards((prev) => {
-          const updated = prev.map((b) => {
-            let found = false;
-            const newCols = b.columns.map((col) => {
-              const cardExists = col.cards.some((c) => c.id === updatedCard.id);
-              if (cardExists) {
-                found = true;
-                if (col.id === updatedCard.columnId) {
-                  return {
-                    ...col,
-                    cards: col.cards.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
-                  };
-                } else {
-                  return {
-                    ...col,
-                    cards: col.cards.filter((c) => c.id !== updatedCard.id),
-                  };
-                }
-              } else if (col.id === updatedCard.columnId && !found) {
-                return {
-                  ...col,
-                  cards: [...col.cards, updatedCard],
-                };
-              }
-              return col;
-            });
-
-            if (newCols.some((col) => col.id === updatedCard.columnId)) {
-              const targetCol = newCols.find((col) => col.id === updatedCard.columnId);
-              if (targetCol && !targetCol.cards.some((c) => c.id === updatedCard.id)) {
-                targetCol.cards.push(updatedCard);
-              }
-            }
-
-            return { ...b, columns: newCols };
-          });
-          cacheBoardsLocally(currentUser.id, updated);
-          return updated;
-        });
-      } else {
-        setBoards((prev) => {
-          const updated = prev.map((b) => {
-            let found = false;
-            const newCols = b.columns.map((col) => {
-              const cardExists = col.cards.some((c) => c.id === updatedCard.id);
-              if (cardExists) {
-                found = true;
-                if (col.id === updatedCard.columnId) {
-                  return {
-                    ...col,
-                    cards: col.cards.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
-                  };
-                } else {
-                  return {
-                    ...col,
-                    cards: col.cards.filter((c) => c.id !== updatedCard.id),
-                  };
-                }
-              } else if (col.id === updatedCard.columnId && !found) {
-                return {
-                  ...col,
-                  cards: [...col.cards, updatedCard],
-                };
-              }
-              return col;
-            });
-
-            if (newCols.some((col) => col.id === updatedCard.columnId)) {
-              const targetCol = newCols.find((col) => col.id === updatedCard.columnId);
-              if (targetCol && !targetCol.cards.some((c) => c.id === updatedCard.id)) {
-                targetCol.cards.push(updatedCard);
-              }
-            }
-
-            return { ...b, columns: newCols };
-          });
-          saveBoards(updated);
-          return updated;
-        });
       }
+
+      setBoards((prev) => {
+        const updated = prev.map((b) => {
+          let found = false;
+          const newCols = b.columns.map((col) => {
+            const cardExists = col.cards.some((c) => c.id === updatedCard.id);
+            if (cardExists) {
+              found = true;
+              if (col.id === updatedCard.columnId) {
+                return {
+                  ...col,
+                  cards: col.cards.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
+                };
+              } else {
+                return {
+                  ...col,
+                  cards: col.cards.filter((c) => c.id !== updatedCard.id),
+                };
+              }
+            } else if (col.id === updatedCard.columnId && !found) {
+              return {
+                ...col,
+                cards: [...col.cards, updatedCard],
+              };
+            }
+            return col;
+          });
+
+          if (newCols.some((col) => col.id === updatedCard.columnId)) {
+            const targetCol = newCols.find((col) => col.id === updatedCard.columnId);
+            if (targetCol && !targetCol.cards.some((c) => c.id === updatedCard.id)) {
+              targetCol.cards.push(updatedCard);
+            }
+          }
+
+          return { ...b, columns: newCols };
+        });
+
+        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+        else saveBoards(updated);
+        return updated;
+      });
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al actualizar tarjeta en Supabase';
-      console.error('Error al actualizar tarjeta en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al actualizar tarea';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo actualizar la tarea en Supabase: ${msg}`);
     }
   };
 
@@ -727,41 +672,25 @@ export default function App() {
 
     try {
       if (currentUser) {
-        // 1. Send first to Supabase
         await deleteCardInSupabase(cardId);
-
-        // 2. Update local state upon confirmed success
-        setBoards((prev) => {
-          const updated = prev.map((b) => ({
-            ...b,
-            columns: b.columns.map((col) => ({
-              ...col,
-              cards: col.cards.filter((c) => c.id !== cardId),
-            })),
-          }));
-          cacheBoardsLocally(currentUser.id, updated);
-          return updated;
-        });
-      } else {
-        setBoards((prev) => {
-          const updated = prev.map((b) => ({
-            ...b,
-            columns: b.columns.map((col) => ({
-              ...col,
-              cards: col.cards.filter((c) => c.id !== cardId),
-            })),
-          }));
-          saveBoards(updated);
-          return updated;
-        });
       }
+      setBoards((prev) => {
+        const updated = prev.map((b) => ({
+          ...b,
+          columns: b.columns.map((col) => ({
+            ...col,
+            cards: col.cards.filter((c) => c.id !== cardId),
+          })),
+        }));
+        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+        else saveBoards(updated);
+        return updated;
+      });
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al eliminar tarjeta en Supabase';
-      console.error('Error al eliminar tarjeta en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al eliminar tarea';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo eliminar la tarea en Supabase: ${msg}`);
     }
   };
 
@@ -784,42 +713,25 @@ export default function App() {
 
     try {
       if (currentUser) {
-        // 1. Send first to Supabase
         await toggleCardCompleteInSupabase(cardId, nextState);
-
-        // 2. Update local state upon confirmed success
-        setBoards((prev) => {
-          const updated = prev.map((b) => ({
-            ...b,
-            columns: b.columns.map((col) => ({
-              ...col,
-              cards: col.cards.map((card) =>
-                card.id === cardId ? { ...card, completed: nextState } : card
-              ),
-            })),
-          }));
-          cacheBoardsLocally(currentUser.id, updated);
-          return updated;
-        });
-      } else {
-        setBoards((prev) => {
-          const updated = prev.map((b) => ({
-            ...b,
-            columns: b.columns.map((col) => ({
-              ...col,
-              cards: col.cards.map((card) =>
-                card.id === cardId ? { ...card, completed: nextState } : card
-              ),
-            })),
-          }));
-          saveBoards(updated);
-          return updated;
-        });
       }
+      setBoards((prev) => {
+        const updated = prev.map((b) => ({
+          ...b,
+          columns: b.columns.map((col) => ({
+            ...col,
+            cards: col.cards.map((card) =>
+              card.id === cardId ? { ...card, completed: nextState } : card
+            ),
+          })),
+        }));
+        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+        else saveBoards(updated);
+        return updated;
+      });
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al cambiar estado en Supabase';
-      console.error('Error al cambiar estado en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al actualizar estado';
       setSyncStatus('error');
       setSyncError(msg);
     }
@@ -834,81 +746,46 @@ export default function App() {
       const newPosition = targetCol ? targetCol.cards.length : 0;
 
       if (currentUser) {
-        // 1. Send first to Supabase
         await moveCardColumnInSupabase(cardId, targetColId, newPosition);
-
-        // 2. Update local state upon confirmed success
-        setBoards((prev) => {
-          const updated = prev.map((b) => {
-            let cardToMove: TaskCard | null = null;
-
-            const columnsWithoutCard = b.columns.map((col) => {
-              const match = col.cards.find((c) => c.id === cardId);
-              if (match) cardToMove = { ...match, columnId: targetColId };
-              return {
-                ...col,
-                cards: col.cards.filter((c) => c.id !== cardId),
-              };
-            });
-
-            if (!cardToMove) return b;
-
-            return {
-              ...b,
-              columns: columnsWithoutCard.map((col) => {
-                if (col.id === targetColId) {
-                  return {
-                    ...col,
-                    cards: [...col.cards, cardToMove!],
-                  };
-                }
-                return col;
-              }),
-            };
-          });
-          cacheBoardsLocally(currentUser.id, updated);
-          return updated;
-        });
-      } else {
-        setBoards((prev) => {
-          const updated = prev.map((b) => {
-            let cardToMove: TaskCard | null = null;
-
-            const columnsWithoutCard = b.columns.map((col) => {
-              const match = col.cards.find((c) => c.id === cardId);
-              if (match) cardToMove = { ...match, columnId: targetColId };
-              return {
-                ...col,
-                cards: col.cards.filter((c) => c.id !== cardId),
-              };
-            });
-
-            if (!cardToMove) return b;
-
-            return {
-              ...b,
-              columns: columnsWithoutCard.map((col) => {
-                if (col.id === targetColId) {
-                  return {
-                    ...col,
-                    cards: [...col.cards, cardToMove!],
-                  };
-                }
-                return col;
-              }),
-            };
-          });
-          saveBoards(updated);
-          return updated;
-        });
       }
+
+      setBoards((prev) => {
+        const updated = prev.map((b) => {
+          let cardToMove: TaskCard | null = null;
+
+          const columnsWithoutCard = b.columns.map((col) => {
+            const match = col.cards.find((c) => c.id === cardId);
+            if (match) cardToMove = { ...match, columnId: targetColId };
+            return {
+              ...col,
+              cards: col.cards.filter((c) => c.id !== cardId),
+            };
+          });
+
+          if (!cardToMove) return b;
+
+          return {
+            ...b,
+            columns: columnsWithoutCard.map((col) => {
+              if (col.id === targetColId) {
+                return {
+                  ...col,
+                  cards: [...col.cards, cardToMove!],
+                };
+              }
+              return col;
+            }),
+          };
+        });
+        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+        else saveBoards(updated);
+        return updated;
+      });
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al mover tarjeta en Supabase';
-      console.error('Error al mover tarjeta en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al mover tarea';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo mover la tarjeta en Supabase: ${msg}`);
     }
   };
 
@@ -979,27 +856,35 @@ export default function App() {
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error al copiar tarjeta';
-      console.error('Error al copiar tarjeta:', err);
       setSyncStatus('error');
       setSyncError(msg);
     }
   };
 
-  // --- Board Operations (Supabase First) ---
+  // --- Board & Template Operations ---
 
-  const handleNewBoard = async () => {
-    const name = prompt('Nombre del nuevo tablero:');
-    if (!name || !name.trim()) return;
+  const handleCreateBoardConfirmed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newBoardNameInput.trim();
+    if (!name) return;
 
+    setIsNewBoardPromptOpen(false);
+    setNewBoardNameInput('');
     setSyncStatus('saving');
     setSyncError(null);
 
+    const targetWorkspace =
+      activeWorkspace !== 'Todos' ? activeWorkspace : TRELLO_WORKSPACES[0].name;
+
     try {
       if (currentUser) {
-        // 1. Create in Supabase first
-        const newBoard = await createBoardInSupabase(currentUser.id, name.trim());
-
-        // 2. Update local state
+        const newBoard = await createBoardInSupabase(
+          currentUser.id,
+          name,
+          '',
+          'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+          targetWorkspace
+        );
         setBoards((prev) => {
           const updated = [...prev, newBoard];
           cacheBoardsLocally(currentUser.id, updated);
@@ -1010,23 +895,24 @@ export default function App() {
         const newBoardId = 'board-' + Date.now();
         const guestBoard: Board = {
           id: newBoardId,
-          name: name.trim(),
+          name,
           description: '',
-          backgroundColor: '#0f172a',
-          accentColor: '#6366f1',
+          backgroundColor: 'linear-gradient(135deg, #0079bf 0%, #026aa7 100%)',
+          workspaceName: targetWorkspace,
+          isStarred: false,
           columns: [
             {
               id: 'col-' + Date.now() + '-1',
               boardId: newBoardId,
-              name: 'Por Hacer',
+              name: 'Por hacer',
               position: 0,
-              color: '#6366f1',
+              color: '#0079bf',
               cards: [],
             },
             {
               id: 'col-' + Date.now() + '-2',
               boardId: newBoardId,
-              name: 'En Proceso',
+              name: 'En curso',
               position: 1,
               color: '#f59e0b',
               cards: [],
@@ -1034,7 +920,7 @@ export default function App() {
             {
               id: 'col-' + Date.now() + '-3',
               boardId: newBoardId,
-              name: 'Hecho',
+              name: 'Listo',
               position: 2,
               color: '#10b981',
               cards: [],
@@ -1048,13 +934,54 @@ export default function App() {
         });
         setActiveBoardId(newBoardId);
       }
+      setActiveView('tablero');
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al crear tablero en Supabase';
-      console.error('Error al crear tablero en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al crear tablero';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo crear el tablero en Supabase: ${msg}`);
+    }
+  };
+
+  const handleUseTemplate = async (
+    template: TrelloTemplate,
+    customName: string,
+    workspaceName: string
+  ) => {
+    setSyncStatus('saving');
+    setSyncError(null);
+
+    try {
+      if (currentUser) {
+        const created = await createBoardFromTemplateInSupabase(
+          currentUser.id,
+          template,
+          customName,
+          workspaceName
+        );
+        setBoards((prev) => {
+          const updated = [...prev, created];
+          cacheBoardsLocally(currentUser.id, updated);
+          return updated;
+        });
+        setActiveBoardId(created.id);
+      } else {
+        const localCreated = buildBoardFromTemplate(template, customName, workspaceName);
+        setBoards((prev) => {
+          const updated = [...prev, localCreated];
+          saveBoards(updated);
+          return updated;
+        });
+        setActiveBoardId(localCreated.id);
+      }
+      setActiveWorkspace(workspaceName);
+      setActiveView('tablero');
+      setSyncStatus(currentUser ? 'synced' : 'offline');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Error al crear tablero desde plantilla';
+      setSyncStatus('error');
+      setSyncError(msg);
     }
   };
 
@@ -1062,82 +989,93 @@ export default function App() {
     boardId: string,
     name: string,
     description: string,
-    color: string
+    color: string,
+    workspaceName?: string,
+    isStarred?: boolean
   ) => {
     setSyncStatus('saving');
     setSyncError(null);
 
     try {
       if (currentUser) {
-        // 1. Send first to Supabase
         await updateBoardInSupabase(boardId, {
           name,
           description,
           backgroundColor: color,
-        });
-
-        // 2. Update local state upon confirmed success
-        setBoards((prev) => {
-          const updated = prev.map((b) =>
-            b.id === boardId
-              ? { ...b, name, description, backgroundColor: color }
-              : b
-          );
-          cacheBoardsLocally(currentUser.id, updated);
-          return updated;
-        });
-      } else {
-        setBoards((prev) => {
-          const updated = prev.map((b) =>
-            b.id === boardId
-              ? { ...b, name, description, backgroundColor: color }
-              : b
-          );
-          saveBoards(updated);
-          return updated;
+          workspaceName,
+          isStarred,
         });
       }
+      setBoards((prev) => {
+        const updated = prev.map((b) =>
+          b.id === boardId
+            ? {
+                ...b,
+                name,
+                description,
+                backgroundColor: color,
+                workspaceName: workspaceName ?? b.workspaceName,
+                isStarred: isStarred ?? b.isStarred,
+              }
+            : b
+        );
+        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+        else saveBoards(updated);
+        return updated;
+      });
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al actualizar tablero en Supabase';
-      console.error('Error al actualizar tablero en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al actualizar tablero';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo actualizar el tablero en Supabase: ${msg}`);
+    }
+  };
+
+  const handleToggleStarBoard = async (boardId: string) => {
+    const target = boards.find((b) => b.id === boardId);
+    if (!target) return;
+    const nextStar = !target.isStarred;
+
+    setBoards((prev) => {
+      const updated = prev.map((b) =>
+        b.id === boardId ? { ...b, isStarred: nextStar } : b
+      );
+      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
+      else saveBoards(updated);
+      return updated;
+    });
+
+    if (currentUser) {
+      try {
+        await updateBoardInSupabase(boardId, { isStarred: nextStar });
+      } catch (err) {
+        console.warn('Error al destacar tablero:', err);
+      }
     }
   };
 
   const handleDeleteBoard = async (boardId: string) => {
     const remaining = boards.filter((b) => b.id !== boardId);
-    if (remaining.length === 0) {
-      alert('Debes mantener al menos un tablero activo.');
-      return;
-    }
 
     setSyncStatus('saving');
     setSyncError(null);
 
     try {
       if (currentUser) {
-        // 1. Delete in Supabase first
         await deleteBoardInSupabase(boardId);
-
-        // 2. Update local state
         setBoards(remaining);
-        setActiveBoardId(remaining[0].id);
+        setActiveBoardId(remaining[0]?.id || '');
         cacheBoardsLocally(currentUser.id, remaining);
       } else {
         setBoards(remaining);
-        setActiveBoardId(remaining[0].id);
+        setActiveBoardId(remaining[0]?.id || '');
         saveBoards(remaining);
       }
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al eliminar tablero en Supabase';
-      console.error('Error al eliminar tablero en Supabase:', err);
+      const msg = err instanceof Error ? err.message : 'Error al eliminar tablero';
       setSyncStatus('error');
       setSyncError(msg);
-      alert(`No se pudo eliminar el tablero en Supabase: ${msg}`);
     }
   };
 
@@ -1208,7 +1146,6 @@ export default function App() {
       return { success: false, message: 'Ingresa un código de invitación válido.' };
     }
 
-    // 1. Check if the board is already present in current state
     const matchedBoard = boards.find(
       (b) =>
         b.inviteCode?.toUpperCase() === cleanCode ||
@@ -1225,7 +1162,6 @@ export default function App() {
       };
     }
 
-    // 2. Fetch authoritative board from Supabase (or offline storage)
     setSyncStatus('saving');
     try {
       const currentMember: BoardMember = {
@@ -1257,7 +1193,7 @@ export default function App() {
         setSyncStatus(currentUser ? 'synced' : 'offline');
         return {
           success: false,
-          message: `No se encontró ningún tablero con el código "${code}". Verifica el código con el organizador.`,
+          message: `No se encontró ningún tablero con el código "${code}".`,
         };
       }
     } catch (err: unknown) {
@@ -1285,20 +1221,15 @@ export default function App() {
     setIsDetailOpen(true);
   };
 
-  // Loading Screen while resolving Supabase session & authoritative data
   if (isLoadingAuth) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-900 text-white p-6">
-        <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-600 via-purple-600 to-cyan-500 flex items-center justify-center shadow-xl shadow-indigo-500/25 mb-4 animate-pulse">
-          <Hammer className="w-7 h-7 text-white" />
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#026aa7] dark:bg-slate-950 text-white p-6">
+        <div className="w-14 h-14 rounded-2xl bg-slate-950/75 border border-white/25 backdrop-blur-md flex items-center justify-center shadow-xl mb-4">
+          <SplitHammerIcon className="w-7 h-7" />
         </div>
-        <h2 className="text-base font-bold tracking-tight">
-          <span className="text-indigo-400">Task</span>
-          <span className="text-cyan-400">Forge</span>
-        </h2>
-        <p className="text-xs text-slate-400 mt-1 flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-          Conectando con Supabase · Fuente de la Verdad...
+        <TaskForgeWordmark className="text-lg" />
+        <p className="text-xs text-white/80 mt-1.5 text-center">
+          Cargando tus tableros y espacios de trabajo...
         </p>
       </div>
     );
@@ -1306,8 +1237,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      {/* App Header with brand, version, notifications, theme, sync status and user */}
+      {/* Top Workspace Bar */}
       <Header
+        onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
+        onOpenTemplates={() => setIsTemplatesOpen(true)}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
         onOpenWorkgroup={() => setIsWorkgroupOpen(true)}
@@ -1320,81 +1253,141 @@ export default function App() {
         syncStatus={syncStatus}
       />
 
-      {/* Sync Error Banner if any */}
+      {/* Sync Error Banner */}
       {syncError && (
-        <div className="bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200 dark:border-rose-900 px-4 py-2 flex items-center justify-between text-xs text-rose-700 dark:text-rose-300">
+        <div className="bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200 dark:border-rose-900 px-4 py-2 flex items-center justify-between text-xs text-rose-700 dark:text-rose-300 no-print">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 flex-shrink-0" />
             <span>
-              <strong>Aviso de Supabase:</strong> {syncError}
+              <strong>Aviso de sincronización:</strong> {syncError}
             </span>
           </div>
-          <button
-            onClick={() => currentUser && loadAuthoritativeData(currentUser.id)}
-            className="flex items-center gap-1 font-bold underline hover:no-underline ml-4"
-          >
-            <RefreshCw className="w-3 h-3" /> Reintentar
-          </button>
+          <div className="flex items-center gap-3">
+            {currentUser && (
+              <button
+                type="button"
+                onClick={() => loadAuthoritativeData(currentUser.id)}
+                className="flex items-center gap-1 font-bold underline hover:no-underline"
+              >
+                <RefreshCw className="w-3 h-3" /> Reintentar
+              </button>
+            )}
+            <button type="button" onClick={() => setSyncError(null)}>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Top Bar with Active Board Selector, Sprint Metrics, Layout Toggle & Prominent Print Button */}
-      <NavigationTabs
-        activeView={activeView}
-        boardLayout={boardLayout}
-        onToggleBoardLayout={() =>
-          setBoardLayout((prev) => (prev === 'horizontal' ? 'vertical' : 'horizontal'))
-        }
-        totalCards={totalCards}
-        completedCards={completedCards}
-        onOpenBoardSettings={() => setIsBoardSettingsOpen(true)}
-        activeBoardName={activeBoard?.name || 'Tableros'}
-        onPrint={handlePrintBoard}
-      />
+      {/* Workspace Shell: Left Sidebar + Main Viewport */}
+      <div className="flex-1 flex overflow-hidden">
+        <TrelloSidebar
+          isOpen={isSidebarOpen}
+          onCloseMobile={() => setIsSidebarOpen(false)}
+          onToggleCollapse={() => setIsSidebarOpen(false)}
+          boards={boards}
+          activeBoardId={activeBoardId}
+          activeView={activeView}
+          activeWorkspace={activeWorkspace}
+          onSelectWorkspace={(ws) => setActiveWorkspace(ws)}
+          onSelectBoard={(id) => setActiveBoardId(id)}
+          onToggleStarBoard={handleToggleStarBoard}
+          onSelectView={(v) => setActiveView(v)}
+          onOpenTemplates={() => setIsTemplatesOpen(true)}
+          onOpenWorkgroup={() => setIsWorkgroupOpen(true)}
+          onNewBoard={() => setIsNewBoardPromptOpen(true)}
+          onDeleteBoard={handleDeleteBoard}
+        />
 
-      {/* Active Screen View */}
-      <main className="flex-1 flex flex-col overflow-hidden pb-18 sm:pb-0">
-        {activeBoard ? (
-          <>
-            {activeView === 'tablero' && (
-              <BoardView
-                board={activeBoard}
-                layoutMode={boardLayout}
-                onAddColumn={handleAddColumn}
-                onEditColumn={handleEditColumn}
-                onDeleteColumn={handleDeleteColumn}
-                onMoveColumn={handleMoveColumn}
-                onUpdateColumnColor={handleUpdateColumnColor}
-                onAddCard={handleAddCard}
-                onCardClick={handleCardClick}
-                onToggleComplete={handleToggleComplete}
-                onMoveCard={handleMoveCard}
-                onCopyCard={handleCopyCard}
-                onDeleteCard={handleDeleteCard}
-              />
+        {/* Right Main Area */}
+        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
+          <NavigationTabs
+            activeView={activeView}
+            onSelectView={(v) => setActiveView(v)}
+            boardLayout={boardLayout}
+            onToggleBoardLayout={() =>
+              setBoardLayout((prev) => (prev === 'horizontal' ? 'vertical' : 'horizontal'))
+            }
+            totalCards={totalCards}
+            completedCards={completedCards}
+            onOpenBoardSettings={() => setIsBoardSettingsOpen(true)}
+            onOpenTemplates={() => setIsTemplatesOpen(true)}
+            activeBoardName={activeBoard?.name || 'Tableros'}
+            activeWorkspaceName={activeBoard?.workspaceName || activeWorkspace}
+            isStarred={Boolean(activeBoard?.isStarred)}
+            onToggleStar={
+              activeBoard ? () => handleToggleStarBoard(activeBoard.id) : undefined
+            }
+            onPrint={handlePrintBoard}
+          />
+
+          <main className="flex-1 flex flex-col overflow-hidden pb-18 sm:pb-0">
+            {activeBoard ? (
+              <>
+                {activeView === 'tablero' && (
+                  <BoardView
+                    board={activeBoard}
+                    layoutMode={boardLayout}
+                    onAddColumn={handleAddColumn}
+                    onEditColumn={handleEditColumn}
+                    onDeleteColumn={handleDeleteColumn}
+                    onMoveColumn={handleMoveColumn}
+                    onUpdateColumnColor={handleUpdateColumnColor}
+                    onAddCard={handleAddCard}
+                    onCardClick={handleCardClick}
+                    onToggleComplete={handleToggleComplete}
+                    onMoveCard={handleMoveCard}
+                    onCopyCard={handleCopyCard}
+                    onDeleteCard={handleDeleteCard}
+                  />
+                )}
+
+                {activeView === 'calendario' && (
+                  <CalendarView
+                    board={activeBoard}
+                    onCardClick={handleCardClick}
+                    pendingTaskToSync={pendingCalendarCard}
+                    onClearPendingTaskToSync={() => setPendingCalendarCard(null)}
+                  />
+                )}
+
+                {activeView === 'cronograma' && (
+                  <TimelineView
+                    board={activeBoard}
+                    onCardClick={handleCardClick}
+                    onToggleComplete={handleToggleComplete}
+                    onMoveCard={handleMoveCard}
+                  />
+                )}
+              </>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-4">
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  No hay tableros activos en este momento.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsNewBoardPromptOpen(true)}
+                    className="px-4 py-2 rounded-xl bg-[#0079bf] hover:bg-[#026aa7] text-white text-xs font-bold shadow-sm transition-colors"
+                  >
+                    + Crear nuevo tablero
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsTemplatesOpen(true)}
+                    className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold transition-colors"
+                  >
+                    Explorar Plantillas
+                  </button>
+                </div>
+              </div>
             )}
+          </main>
+        </div>
+      </div>
 
-            {activeView === 'calendario' && (
-              <CalendarView board={activeBoard} onCardClick={handleCardClick} />
-            )}
-
-            {activeView === 'cronograma' && (
-              <TimelineView
-                board={activeBoard}
-                onCardClick={handleCardClick}
-                onToggleComplete={handleToggleComplete}
-                onMoveCard={handleMoveCard}
-              />
-            )}
-          </>
-        ) : (
-          <div className="flex-1 flex items-center justify-center p-6 text-center text-slate-400">
-            No hay tableros activos. Haz clic en el engranaje para crear uno.
-          </div>
-        )}
-      </main>
-
-      {/* Mobile Bottom Navigation Bar with Centered FAB (+) */}
+      {/* Mobile Bottom Navigation Bar */}
       <MobileBottomNav
         activeView={activeView}
         onViewChange={(v) => setActiveView(v)}
@@ -1404,7 +1397,7 @@ export default function App() {
         alertCount={alertCount}
       />
 
-      {/* Quick Task Creation Sheet / Modal */}
+      {/* Quick Add Task Modal */}
       {activeBoard && (
         <QuickAddModal
           isOpen={isQuickAddOpen}
@@ -1414,7 +1407,62 @@ export default function App() {
         />
       )}
 
-      {/* MODALS */}
+      {/* Templates & Models Modal */}
+      <TemplatesModal
+        isOpen={isTemplatesOpen}
+        onClose={() => setIsTemplatesOpen(false)}
+        activeWorkspace={activeWorkspace}
+        onUseTemplate={handleUseTemplate}
+      />
+
+      {/* Inline New Board Creation Modal (avoids window.prompt) */}
+      {isNewBoardPromptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+          <form
+            onSubmit={handleCreateBoardConfirmed}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Crear nuevo tablero
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsNewBoardPromptOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              required
+              value={newBoardNameInput}
+              onChange={(e) => setNewBoardNameInput(e.target.value)}
+              placeholder="Nombre del tablero (ej. Lanzamiento Q4)..."
+              className="w-full text-xs font-semibold px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:border-[#0079bf]"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsNewBoardPromptOpen(false)}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-500"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#0079bf] hover:bg-[#026aa7] text-white text-xs font-bold"
+              >
+                Crear tablero
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Card Detail Modal */}
       <CardDetailModal
         card={selectedCard}
         columns={activeBoard?.columns || []}
@@ -1427,6 +1475,12 @@ export default function App() {
         onSave={handleSaveCard}
         onDelete={handleDeleteCard}
         onCopy={handleCopyCard}
+        onOpenCalendarSync={(cardToSync) => {
+          setIsDetailOpen(false);
+          setSelectedCard(null);
+          setPendingCalendarCard(cardToSync);
+          setActiveView('calendario');
+        }}
       />
 
       <SearchModal
@@ -1456,7 +1510,7 @@ export default function App() {
           boards={boards}
           activeBoardId={activeBoardId}
           onSelectBoard={(id) => setActiveBoardId(id)}
-          onNewBoard={handleNewBoard}
+          onNewBoard={() => setIsNewBoardPromptOpen(true)}
           board={activeBoard}
           onSaveBoard={handleSaveBoard}
           onDeleteBoard={handleDeleteBoard}

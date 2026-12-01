@@ -52,9 +52,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="w-full bg-[#026aa7] dark:bg-slate-900 text-white border-b border-white/15 dark:border-slate-800 transition-colors no-print">
-      <div className="max-w-full mx-auto px-2.5 sm:px-4 md:px-5 py-2 flex items-center justify-between gap-2 sm:gap-3">
+      <div className="max-w-full mx-auto px-2 sm:px-4 md:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-3">
         {/* Left: Workspace Sidebar Toggle + Brand + Plantillas CTA */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 flex-shrink-0 min-w-0">
           <button
             type="button"
             onClick={onToggleSidebar}
@@ -65,18 +65,18 @@ export const Header: React.FC<HeaderProps> = ({
             <PanelLeft className="w-4 h-4" />
           </button>
 
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-slate-950/75 border border-white/25 backdrop-blur-xs flex items-center justify-center flex-shrink-0 shadow-sm">
-              <SplitHammerIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg bg-slate-950/75 border border-white/25 backdrop-blur-xs flex items-center justify-center flex-shrink-0 shadow-sm">
+              <SplitHammerIcon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-black tracking-tight leading-tight flex items-center gap-1.5">
+              <h1 className="text-xs sm:text-base font-black tracking-tight leading-tight flex items-center gap-1">
                 <TaskForgeWordmark />
-                <span className="text-[10px] font-bold bg-white/20 text-white px-1.5 py-0.5 rounded">
+                <span className="hidden xs:inline text-[9px] font-bold bg-white/20 text-white px-1 py-0.2 rounded">
                   v2.1
                 </span>
               </h1>
-              <div className="text-[10px] text-white/80 font-medium tracking-wide hidden sm:block truncate">
+              <div className="text-[9px] text-white/80 font-medium tracking-wide hidden sm:block truncate">
                 by AJRC SERVICIOS
               </div>
             </div>
@@ -94,7 +94,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Right Tools: Cloud Sync Status, Team, Print, Notifications, Theme, User */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
           {/* Cloud Status Badge */}
           {currentUser && (
             <div className="hidden xl:flex items-center">
@@ -130,12 +130,12 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenWorkgroup}
-              className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-all text-xs font-semibold"
+              className="flex items-center gap-1 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-all text-xs font-semibold"
               title="Grupo de Trabajo y Colaboradores"
             >
-              <Users className="w-4 h-4" />
+              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Equipo</span>
-              <span className="w-5 h-5 rounded-full bg-white text-[#026aa7] dark:text-slate-900 text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+              <span className="w-4.5 h-4.5 sm:w-5 sm:h-5 rounded-full bg-white text-[#026aa7] dark:text-slate-900 text-[9px] sm:text-[10px] font-extrabold flex items-center justify-center tabular-nums">
                 {memberCount}
               </span>
             </button>
@@ -146,7 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onPrint}
-              className="hidden sm:flex w-9 h-9 rounded-lg items-center justify-center bg-white/15 hover:bg-white/25 text-white transition-all"
+              className="hidden sm:flex w-8 h-8 sm:w-9 sm:h-9 rounded-lg items-center justify-center bg-white/15 hover:bg-white/25 text-white transition-all"
               title="Imprimir Tablero"
               aria-label="Imprimir"
             >
@@ -158,33 +158,33 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenNotifications}
-            className="w-9 h-9 rounded-lg flex items-center justify-center relative bg-white/15 hover:bg-white/25 text-white transition-all"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center relative bg-white/15 hover:bg-white/25 text-white transition-all flex-shrink-0"
             title="Centro de notificaciones y alertas"
             aria-label="Notificaciones"
           >
-            <Bell className="w-4 h-4" />
+            <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             {alertCount > 0 && (
-              <span className="absolute -top-1 -right-1 w-4.5 h-4.5 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow-sm border border-white tabular-nums">
+              <span className="absolute -top-1 -right-1 w-4 h-4 sm:w-4.5 sm:h-4.5 rounded-full bg-rose-500 text-white text-[9px] sm:text-[10px] font-black flex items-center justify-center shadow-sm border border-white tabular-nums">
                 {alertCount > 9 ? '9+' : alertCount}
               </span>
             )}
           </button>
 
           {/* Theme Mode Selector */}
-          <div className="relative">
+          <div className="relative flex-shrink-0">
             <button
               type="button"
               onClick={() => setShowThemeMenu(!showThemeMenu)}
-              className="w-9 h-9 rounded-lg flex items-center justify-center bg-white/15 hover:bg-white/25 text-white transition-all"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center bg-white/15 hover:bg-white/25 text-white transition-all"
               title={`Tema: ${themeMode}`}
               aria-label="Cambiar tema de color"
             >
               {themeMode === 'light' ? (
-                <Sun className="w-4 h-4 text-amber-300" />
+                <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
               ) : themeMode === 'dark' ? (
-                <Moon className="w-4 h-4 text-sky-300" />
+                <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-300" />
               ) : (
-                <Laptop className="w-4 h-4" />
+                <Laptop className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               )}
             </button>
 
@@ -252,7 +252,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenAuth}
-            className={`h-9 px-3 rounded-lg flex items-center gap-2 text-xs font-bold transition-all ${
+            className={`h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg flex items-center gap-1.5 sm:gap-2 text-xs font-bold transition-all flex-shrink-0 ${
               currentUser
                 ? 'bg-emerald-500/25 border border-emerald-300/40 text-white hover:bg-emerald-500/35'
                 : 'bg-white/20 hover:bg-white/30 text-white'

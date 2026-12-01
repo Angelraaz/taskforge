@@ -13,6 +13,8 @@ import {
   Clock,
   MapPin,
   Loader2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Board, TaskCard } from '../types';
 import { getLocalDateString } from '../lib/dateUtils';
@@ -23,9 +25,11 @@ import {
   listGoogleCalendarEvents,
   createGoogleCalendarEvent,
   getGoogleCalendarToken,
+  getGoogleCalendarAccount,
+  UnauthorizedDomainError,
+  GoogleCalendarAccount,
   GoogleCalendarEvent,
 } from '../lib/googleCalendar';
-import { User } from 'firebase/auth';
 
 interface CalendarViewProps {
   board: Board;
@@ -58,13 +62,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [currentDate, setCurrentDate] = useState(new Date());
 
   // Google Calendar state (strict in-memory token managed by googleCalendar.ts)
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [googleAccount, setGoogleAccount] = useState<GoogleCalendarAccount | null>(
+    () => getGoogleCalendarAccount()
+  );
   const [hasCalendarToken, setHasCalendarToken] = useState<boolean>(
     Boolean(getGoogleCalendarToken())
   );
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [unauthorizedDomainInfo, setUnauthorizedDomainInfo] = useState<{
+    hostname: string;
+    projectId: string;
+  } | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [calendarSuccess, setCalendarSuccess] = useState<string | null>(null);
 
   // Selected Google event preview
@@ -105,8 +116,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   }, [year, month]);
 
   useEffect(() => {
-    const unsubscribe = initGoogleCalendarAuth((user, hasToken) => {
-      setGoogleUser(user);
+    const unsubscribe = initGoogleCalendarAuth((account, hasToken) => {
+      setGoogleAccount(account);
       setHasCalendarToken(hasToken);
       if (!hasToken) {
         setGoogleEvents([]);
@@ -133,23 +144,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const handleConnectGoogle = async () => {
     setCalendarError(null);
+    setUnauthorizedDomainInfo(null);
     try {
       const res = await signInGoogleCalendar();
-      setGoogleUser(res.user);
+      setGoogleAccount(res.account);
       setHasCalendarToken(true);
       await fetchMonthEvents();
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'No se pudo conectar con Google Calendar.';
-      setCalendarError(msg);
+      if (err instanceof UnauthorizedDomainError) {
+        setUnauthorizedDomainInfo({
+          hostname: err.hostname,
+          projectId: err.projectId,
+        });
+        setCalendarError(err.message);
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'No se pudo conectar con Google Calendar.';
+        setCalendarError(msg);
+      }
     }
   };
 
   const handleDisconnectGoogle = async () => {
     await signOutGoogleCalendar();
-    setGoogleUser(null);
+    setGoogleAccount(null);
     setHasCalendarToken(false);
     setGoogleEvents([]);
+    setUnauthorizedDomainInfo(null);
   };
 
   const handleConfirmCreateEvent = async (e: React.FormEvent) => {
@@ -232,10 +253,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
               <span>Google Calendar</span>
-              {hasCalendarToken && googleUser && (
+              {hasCalendarToken && googleAccount && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                   <CheckCircle2 className="w-3 h-3" />
-                  Conectado: {googleUser.email}
+                  Conectado: {googleAccount.email}
                 </span>
               )}
             </h3>
@@ -322,14 +343,66 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       {/* Feedback Alerts */}
       {calendarError && (
-        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
-            <span>{calendarError}</span>
+        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>{calendarError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCalendarError(null);
+                setUnauthorizedDomainInfo(null);
+              }}
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button type="button" onClick={() => setCalendarError(null)}>
-            <X className="w-4 h-4" />
-          </button>
+
+          {unauthorizedDomainInfo && (
+            <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
+              <p>
+                Para autorizar este dominio en tu proyecto{' '}
+                <strong className="font-mono">{unauthorizedDomainInfo.projectId}</strong>, abre{' '}
+                <strong>Authentication → Settings → Authorized domains</strong> en Firebase Console
+                y agrega:
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="px-2 py-1 rounded bg-white/80 dark:bg-slate-900 border border-rose-200 dark:border-rose-800 font-mono text-[11px] select-all">
+                  {unauthorizedDomainInfo.hostname}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(unauthorizedDomainInfo.hostname);
+                    setCopiedDomain(true);
+                    setTimeout(() => setCopiedDomain(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold transition-colors"
+                >
+                  {copiedDomain ? (
+                    <>
+                      <Check className="w-3 h-3" /> Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" /> Copiar dominio
+                    </>
+                  )}
+                </button>
+                <a
+                  href={`https://console.firebase.google.com/project/${unauthorizedDomainInfo.projectId}/authentication/settings`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
+                >
+                  <span>Abrir Firebase Console</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

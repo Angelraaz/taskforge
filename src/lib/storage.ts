@@ -241,3 +241,28 @@ export function saveJoinedBoardId(boardId: string): void {
     console.error('Error saving joined board id:', e);
   }
 }
+
+const GOOGLE_USER_BOARDS_PREFIX = 'taskforge_google_boards_v1_';
+
+export function getUserScopedBoards(uid: string): Board[] {
+  try {
+    const saved = localStorage.getItem(`${GOOGLE_USER_BOARDS_PREFIX}${uid}`);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  const initial = getInitialBoards();
+  saveUserScopedBoards(uid, initial);
+  return initial;
+}
+
+export function saveUserScopedBoards(uid: string, boards: Board[]): void {
+  try {
+    localStorage.setItem(`${GOOGLE_USER_BOARDS_PREFIX}${uid}`, JSON.stringify(boards));
+  } catch (e) {
+    console.error('Error saving user scoped boards:', e);
+  }
+}

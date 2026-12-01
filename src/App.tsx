@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Board,
   ViewMode,
@@ -12,6 +12,8 @@ import {
 import {
   getInitialBoards,
   saveBoards,
+  getUserScopedBoards,
+  saveUserScopedBoards,
   getNotificationSettings,
   saveNotificationSettings,
   saveJoinedBoardId,
@@ -20,6 +22,10 @@ import { useTheme } from './hooks/useTheme';
 import { playAlertChime } from './lib/sound';
 import { getLocalDateString, getLocalTimeString } from './lib/dateUtils';
 import { supabase } from './lib/supabase';
+import {
+  getCurrentFirebaseGoogleUser,
+  subscribeFirebaseGoogleUser,
+} from './lib/googleCalendar';
 import {
   fetchAuthoritativeBoards,
   cacheBoardsLocally,
@@ -71,6 +77,9 @@ export default function App() {
   // Loading and authoritative sync states
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
   const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
+  const currentUserRef = useRef<UserSession | null>(null);
+  currentUserRef.current = currentUser;
+  const isSupabaseUser = currentUser?.authProvider === 'supabase';
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('synced');
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -109,6 +118,16 @@ export default function App() {
     saveNotificationSettings(notificationConfig);
   }, [notificationConfig]);
 
+  const persistLocalBoards = useCallback((user: UserSession | null, updated: Board[]) => {
+    if (user?.authProvider === 'supabase') {
+      cacheBoardsLocally(user.id, updated);
+    } else if (user?.authProvider === 'google') {
+      saveUserScopedBoards(user.id, updated);
+    } else {
+      saveBoards(updated);
+    }
+  }, []);
+
   /**
    * 1. SINGLE SOURCE OF TRUTH: Fetch fresh authoritative data.
    */
@@ -138,6 +157,8 @@ export default function App() {
    */
   useEffect(() => {
     let mounted = true;
+    let initComplete = false;
+    let hadFirebaseUser = Boolean(getCurrentFirebaseGoogleUser());
 
     async function initSession() {
       try {
@@ -151,15 +172,31 @@ export default function App() {
           const user: UserSession = {
             id: session.user.id,
             email: session.user.email || 'usuario@taskforge.app',
+            authProvider: 'supabase',
           };
           setCurrentUser(user);
           await loadAuthoritativeData(user.id);
         } else {
-          setCurrentUser(null);
-          const localInitial = getInitialBoards();
-          setBoards(localInitial);
-          setActiveBoardId(localInitial[0]?.id || '');
-          setSyncStatus('offline');
+          const fbUser = getCurrentFirebaseGoogleUser();
+          if (fbUser) {
+            hadFirebaseUser = true;
+            const googleUser: UserSession = {
+              id: fbUser.uid,
+              email: fbUser.email || 'usuario@google.com',
+              authProvider: 'google',
+            };
+            const googleBoards = getUserScopedBoards(fbUser.uid);
+            setCurrentUser(googleUser);
+            setBoards(googleBoards);
+            setActiveBoardId(googleBoards[0]?.id || '');
+            setSyncStatus('synced');
+          } else {
+            setCurrentUser(null);
+            const localInitial = getInitialBoards();
+            setBoards(localInitial);
+            setActiveBoardId(localInitial[0]?.id || '');
+            setSyncStatus('offline');
+          }
         }
       } catch (err: unknown) {
         console.error('Error inicializando sesión:', err);
@@ -170,6 +207,7 @@ export default function App() {
           setSyncStatus('offline');
         }
       } finally {
+        initComplete = true;
         if (mounted) setIsLoadingAuth(false);
       }
     }
@@ -185,12 +223,46 @@ export default function App() {
         const user: UserSession = {
           id: session.user.id,
           email: session.user.email || 'usuario@taskforge.app',
+          authProvider: 'supabase',
         };
         setCurrentUser(user);
         setIsLoadingAuth(true);
         await loadAuthoritativeData(user.id);
         setIsLoadingAuth(false);
       } else if (event === 'SIGNED_OUT') {
+        if (currentUserRef.current?.authProvider === 'supabase') {
+          setCurrentUser(null);
+          const guestBoards = getInitialBoards();
+          setBoards(guestBoards);
+          setActiveBoardId(guestBoards[0]?.id || '');
+          setSyncStatus('offline');
+        }
+      }
+    });
+
+    const unsubscribeFirebase = subscribeFirebaseGoogleUser((fbUser) => {
+      if (!mounted || !initComplete) return;
+      if (currentUserRef.current?.authProvider === 'supabase') return;
+
+      if (fbUser) {
+        hadFirebaseUser = true;
+        if (currentUserRef.current?.id !== fbUser.uid) {
+          const googleUser: UserSession = {
+            id: fbUser.uid,
+            email: fbUser.email || 'usuario@google.com',
+            authProvider: 'google',
+          };
+          const googleBoards = getUserScopedBoards(fbUser.uid);
+          setCurrentUser(googleUser);
+          setBoards(googleBoards);
+          setActiveBoardId((prev) =>
+            googleBoards.some((b) => b.id === prev) ? prev : googleBoards[0]?.id || ''
+          );
+          setSyncStatus('synced');
+          setSyncError(null);
+        }
+      } else if (hadFirebaseUser && currentUserRef.current?.authProvider === 'google') {
+        hadFirebaseUser = false;
         setCurrentUser(null);
         const guestBoards = getInitialBoards();
         setBoards(guestBoards);
@@ -202,6 +274,7 @@ export default function App() {
     return () => {
       mounted = false;
       subscription.unsubscribe();
+      unsubscribeFirebase();
     };
   }, [loadAuthoritativeData]);
 
@@ -209,7 +282,7 @@ export default function App() {
    * ESCUCHA EN TIEMPO REAL
    */
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || currentUser.authProvider !== 'supabase') return;
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = subscribeToRealtimeChanges(() => {
@@ -334,7 +407,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         const newCol = await createColumnInSupabase(
           activeBoard.id,
           name,
@@ -344,7 +417,7 @@ export default function App() {
           const updated = prev.map((b) =>
             b.id === activeBoard.id ? { ...b, columns: [...b.columns, newCol] } : b
           );
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       } else {
@@ -360,7 +433,7 @@ export default function App() {
           const updated = prev.map((b) =>
             b.id === activeBoard.id ? { ...b, columns: [...b.columns, guestCol] } : b
           );
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       }
@@ -378,7 +451,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         await updateColumnInSupabase(columnId, { name });
         setBoards((prev) => {
           const updated = prev.map((b) =>
@@ -391,7 +464,7 @@ export default function App() {
                 }
               : b
           );
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       } else {
@@ -406,7 +479,7 @@ export default function App() {
                 }
               : b
           );
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       }
@@ -425,7 +498,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         await deleteColumnInSupabase(columnId);
         setBoards((prev) => {
           const updated = prev.map((b) =>
@@ -433,7 +506,7 @@ export default function App() {
               ? { ...b, columns: b.columns.filter((c) => c.id !== columnId) }
               : b
           );
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       } else {
@@ -443,7 +516,7 @@ export default function App() {
               ? { ...b, columns: b.columns.filter((c) => c.id !== columnId) }
               : b
           );
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       }
@@ -474,12 +547,11 @@ export default function App() {
       const updated = prev.map((b) =>
         b.id === activeBoard.id ? { ...b, columns: reorderedCols } : b
       );
-      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-      else saveBoards(updated);
+      persistLocalBoards(currentUser, updated);
       return updated;
     });
 
-    if (currentUser) {
+    if (isSupabaseUser) {
       try {
         for (const col of reorderedCols) {
           await updateColumnInSupabase(col.id, { name: col.name, position: col.position });
@@ -501,12 +573,11 @@ export default function App() {
             }
           : b
       );
-      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-      else saveBoards(updated);
+      persistLocalBoards(currentUser, updated);
       return updated;
     });
 
-    if (currentUser) {
+    if (isSupabaseUser) {
       try {
         await updateColumnInSupabase(columnId, { color });
       } catch (err) {
@@ -532,7 +603,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         const targetCol = activeBoard.columns.find((c) => c.id === columnId);
         const position = targetCol ? targetCol.cards.length : 0;
 
@@ -564,7 +635,7 @@ export default function App() {
                 }
               : b
           );
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       } else {
@@ -595,7 +666,7 @@ export default function App() {
                 }
               : b
           );
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       }
@@ -613,7 +684,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser) {
         await updateCardInSupabase(updatedCard);
       }
 
@@ -654,8 +725,7 @@ export default function App() {
           return { ...b, columns: newCols };
         });
 
-        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-        else saveBoards(updated);
+        persistLocalBoards(currentUser, updated);
         return updated;
       });
       setSyncStatus(currentUser ? 'synced' : 'offline');
@@ -671,7 +741,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser) {
         await deleteCardInSupabase(cardId);
       }
       setBoards((prev) => {
@@ -682,8 +752,7 @@ export default function App() {
             cards: col.cards.filter((c) => c.id !== cardId),
           })),
         }));
-        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-        else saveBoards(updated);
+        persistLocalBoards(currentUser, updated);
         return updated;
       });
       setSyncStatus(currentUser ? 'synced' : 'offline');
@@ -712,7 +781,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser) {
         await toggleCardCompleteInSupabase(cardId, nextState);
       }
       setBoards((prev) => {
@@ -725,8 +794,7 @@ export default function App() {
             ),
           })),
         }));
-        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-        else saveBoards(updated);
+        persistLocalBoards(currentUser, updated);
         return updated;
       });
       setSyncStatus(currentUser ? 'synced' : 'offline');
@@ -745,7 +813,7 @@ export default function App() {
       const targetCol = activeBoard?.columns.find((c) => c.id === targetColId);
       const newPosition = targetCol ? targetCol.cards.length : 0;
 
-      if (currentUser) {
+      if (isSupabaseUser) {
         await moveCardColumnInSupabase(cardId, targetColId, newPosition);
       }
 
@@ -777,8 +845,7 @@ export default function App() {
             }),
           };
         });
-        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-        else saveBoards(updated);
+        persistLocalBoards(currentUser, updated);
         return updated;
       });
       setSyncStatus(currentUser ? 'synced' : 'offline');
@@ -801,7 +868,7 @@ export default function App() {
       : `${cardToCopy.text} (Copia)`;
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         const createdCard = await createCardInSupabase(targetColId, copiedText, position);
         const fullCopiedCard: TaskCard = {
           ...cardToCopy,
@@ -825,7 +892,7 @@ export default function App() {
                 }
               : b
           );
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       } else {
@@ -849,7 +916,7 @@ export default function App() {
                 }
               : b
           );
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
       }
@@ -877,7 +944,7 @@ export default function App() {
       activeWorkspace !== 'Todos' ? activeWorkspace : TRELLO_WORKSPACES[0].name;
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         const newBoard = await createBoardInSupabase(
           currentUser.id,
           name,
@@ -887,7 +954,7 @@ export default function App() {
         );
         setBoards((prev) => {
           const updated = [...prev, newBoard];
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
         setActiveBoardId(newBoard.id);
@@ -929,7 +996,7 @@ export default function App() {
         };
         setBoards((prev) => {
           const updated = [...prev, guestBoard];
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
         setActiveBoardId(newBoardId);
@@ -952,7 +1019,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         const created = await createBoardFromTemplateInSupabase(
           currentUser.id,
           template,
@@ -961,7 +1028,7 @@ export default function App() {
         );
         setBoards((prev) => {
           const updated = [...prev, created];
-          cacheBoardsLocally(currentUser.id, updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
         setActiveBoardId(created.id);
@@ -969,7 +1036,7 @@ export default function App() {
         const localCreated = buildBoardFromTemplate(template, customName, workspaceName);
         setBoards((prev) => {
           const updated = [...prev, localCreated];
-          saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
         setActiveBoardId(localCreated.id);
@@ -997,7 +1064,7 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser) {
         await updateBoardInSupabase(boardId, {
           name,
           description,
@@ -1019,8 +1086,7 @@ export default function App() {
               }
             : b
         );
-        if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-        else saveBoards(updated);
+        persistLocalBoards(currentUser, updated);
         return updated;
       });
       setSyncStatus(currentUser ? 'synced' : 'offline');
@@ -1040,12 +1106,11 @@ export default function App() {
       const updated = prev.map((b) =>
         b.id === boardId ? { ...b, isStarred: nextStar } : b
       );
-      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-      else saveBoards(updated);
+      persistLocalBoards(currentUser, updated);
       return updated;
     });
 
-    if (currentUser) {
+    if (isSupabaseUser) {
       try {
         await updateBoardInSupabase(boardId, { isStarred: nextStar });
       } catch (err) {
@@ -1061,15 +1126,15 @@ export default function App() {
     setSyncError(null);
 
     try {
-      if (currentUser) {
+      if (isSupabaseUser && currentUser) {
         await deleteBoardInSupabase(boardId);
         setBoards(remaining);
         setActiveBoardId(remaining[0]?.id || '');
-        cacheBoardsLocally(currentUser.id, remaining);
+        persistLocalBoards(currentUser, remaining);
       } else {
         setBoards(remaining);
         setActiveBoardId(remaining[0]?.id || '');
-        saveBoards(remaining);
+        persistLocalBoards(currentUser, remaining);
       }
       setSyncStatus(currentUser ? 'synced' : 'offline');
     } catch (err: unknown) {
@@ -1096,8 +1161,7 @@ export default function App() {
             }
           : b
       );
-      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-      else saveBoards(updated);
+      persistLocalBoards(currentUser, updated);
       return updated;
     });
   };
@@ -1113,8 +1177,7 @@ export default function App() {
             }
           : b
       );
-      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-      else saveBoards(updated);
+      persistLocalBoards(currentUser, updated);
       return updated;
     });
   };
@@ -1132,8 +1195,7 @@ export default function App() {
             }
           : b
       );
-      if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-      else saveBoards(updated);
+      persistLocalBoards(currentUser, updated);
       return updated;
     });
   };
@@ -1179,8 +1241,7 @@ export default function App() {
         setBoards((prev) => {
           const filtered = prev.filter((b) => b.id !== resolvedBoard.id);
           const updated = [...filtered, resolvedBoard];
-          if (currentUser) cacheBoardsLocally(currentUser.id, updated);
-          else saveBoards(updated);
+          persistLocalBoards(currentUser, updated);
           return updated;
         });
         setActiveBoardId(resolvedBoard.id);
@@ -1263,7 +1324,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center gap-3">
-            {currentUser && (
+            {isSupabaseUser && currentUser && (
               <button
                 type="button"
                 onClick={() => loadAuthoritativeData(currentUser.id)}
@@ -1536,13 +1597,22 @@ export default function App() {
         currentUser={currentUser}
         onUserChange={(user) => {
           setCurrentUser(user);
-          if (user) {
+          if (user?.authProvider === 'supabase') {
             loadAuthoritativeData(user.id);
+          } else if (user?.authProvider === 'google') {
+            const googleBoards = getUserScopedBoards(user.id);
+            setBoards(googleBoards);
+            setActiveBoardId((prev) =>
+              googleBoards.some((b) => b.id === prev) ? prev : googleBoards[0]?.id || ''
+            );
+            setSyncStatus('synced');
+            setSyncError(null);
           } else {
             const guestBoards = getInitialBoards();
             setBoards(guestBoards);
             setActiveBoardId(guestBoards[0]?.id || '');
             setSyncStatus('offline');
+            setSyncError(null);
           }
         }}
       />

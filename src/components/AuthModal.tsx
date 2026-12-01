@@ -11,8 +11,16 @@ import {
   AlertCircle,
   Loader2,
   UserCheck,
+  Copy,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import {
+  signInGoogleAccount,
+  signOutGoogleCalendar,
+  UnauthorizedDomainError,
+} from '../lib/googleCalendar';
 import { UserSession } from '../types';
 
 interface AuthModalProps {
@@ -34,6 +42,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [unauthorizedDomainInfo, setUnauthorizedDomainInfo] = useState<{
+    hostname: string;
+    projectId: string;
+  } | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   if (!isOpen) return null;
 
@@ -59,7 +73,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
 
         if (data.user) {
-          onUserChange({ id: data.user.id, email: data.user.email || email.trim() });
+          onUserChange({
+            id: data.user.id,
+            email: data.user.email || email.trim(),
+            authProvider: 'supabase',
+          });
           setSuccessMsg('¡Sesión iniciada correctamente!');
           setTimeout(() => {
             onClose();
@@ -77,7 +95,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         if (data.user) {
           if (data.session) {
-            onUserChange({ id: data.user.id, email: data.user.email || email.trim() });
+            onUserChange({
+              id: data.user.id,
+              email: data.user.email || email.trim(),
+              authProvider: 'supabase',
+            });
             setSuccessMsg('¡Cuenta registrada y conectada!');
             setTimeout(() => {
               onClose();
@@ -98,41 +120,52 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleGoogleServerAuth = async () => {
+  const handleGoogleAuth = async () => {
     setErrorMsg('');
     setSuccessMsg('');
-    setIsLoading(true);
+    setUnauthorizedDomainInfo(null);
+    setIsGoogleLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin,
-        },
-      });
-      if (error) {
-        throw error;
-      }
+      const { session } = await signInGoogleAccount();
+      onUserChange(session);
+      setSuccessMsg('¡Sesión con Google iniciada correctamente!');
+      setTimeout(() => {
+        onClose();
+      }, 800);
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'No se pudo iniciar sesión con Google.';
-      setErrorMsg(msg);
-      setIsLoading(false);
+      if (err instanceof UnauthorizedDomainError) {
+        setUnauthorizedDomainInfo({
+          hostname: err.hostname,
+          projectId: err.projectId,
+        });
+        setErrorMsg(err.message);
+      } else {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'No se pudo iniciar sesión con Google.';
+        setErrorMsg(msg);
+      }
+    } finally {
+      setIsGoogleLoading(false);
     }
   };
 
   const handleLogout = async () => {
     setIsLoading(true);
     try {
+      await signOutGoogleCalendar();
+    } catch (err: unknown) {
+      console.error('Error al cerrar sesión de Google:', err);
+    }
+    try {
       await supabase.auth.signOut();
-      onUserChange(null);
-      onClose();
     } catch (err: unknown) {
       console.error('Error al cerrar sesión:', err);
-    } finally {
-      setIsLoading(false);
     }
+    onUserChange(null);
+    onClose();
+    setIsLoading(false);
   };
 
   return (
@@ -170,7 +203,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <CheckCircle2 className="w-6 h-6 text-emerald-500 flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">
-                    Sesión Activa
+                    {currentUser.authProvider === 'google'
+                      ? 'Sesión Activa con Google'
+                      : 'Sesión Activa'}
                   </p>
                   <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                     {currentUser.email}
@@ -181,21 +216,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
-                <ShieldCheck className="w-4 h-4 text-[#0079bf] flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-slate-800 dark:text-slate-100">
-                    Seguridad Row Level Security (RLS) Activa
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Tus tableros y tareas están protegidos por la política{' '}
-                    <code className="font-mono text-[10px] bg-slate-200/70 dark:bg-slate-700 px-1 rounded">
-                      auth.uid() = user_id
-                    </code>{' '}
-                    para tu cuenta.
-                  </p>
+              {currentUser.authProvider === 'google' ? (
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                  <ShieldCheck className="w-4 h-4 text-[#0079bf] flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">
+                      Cuenta de Google Conectada
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Conectado con tu cuenta de Google. Tus tableros y Google Calendar están listos para usar.
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                  <ShieldCheck className="w-4 h-4 text-[#0079bf] flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-800 dark:text-slate-100">
+                      Seguridad Row Level Security (RLS) Activa
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Tus tableros y tareas están protegidos por la política{' '}
+                      <code className="font-mono text-[10px] bg-slate-200/70 dark:bg-slate-700 px-1 rounded">
+                        auth.uid() = user_id
+                      </code>{' '}
+                      para tu cuenta.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -216,33 +265,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {/* Google Sign-In Button */}
               <button
                 type="button"
-                onClick={handleGoogleServerAuth}
-                disabled={isLoading}
-                className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-xs flex items-center justify-center gap-2.5 shadow-xs transition-all active:scale-[0.99] disabled:opacity-50"
+                onClick={handleGoogleAuth}
+                disabled={isLoading || isGoogleLoading}
+                className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-xs flex items-center justify-center gap-2.5 shadow-xs transition-all active:scale-[0.99] disabled:opacity-60"
               >
-                <svg
-                  className="w-4 h-4 flex-shrink-0"
-                  viewBox="0 0 48 48"
-                  xmlns="http://www.w3.org/2000/svg"
-                >
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                  />
-                </svg>
-                <span>Continuar con Google</span>
+                {isGoogleLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0079bf]" />
+                ) : (
+                  <svg
+                    className="w-4 h-4 flex-shrink-0"
+                    viewBox="0 0 48 48"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                  </svg>
+                )}
+                <span>{isGoogleLoading ? 'Conectando con Google...' : 'Continuar con Google'}</span>
               </button>
 
               <div className="relative flex items-center py-1">
@@ -328,9 +381,51 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
 
                 {errorMsg && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2 border border-rose-200 dark:border-rose-900/50">
-                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                    <span>{errorMsg}</span>
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs space-y-2 border border-rose-200 dark:border-rose-900/50">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      <span>{errorMsg}</span>
+                    </div>
+                    {unauthorizedDomainInfo && (
+                      <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
+                        <p>
+                          Agrega este dominio en Firebase Console → Authentication → Settings → Authorized domains:
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <code className="px-2 py-0.5 rounded bg-white/80 dark:bg-slate-900 border border-rose-200 dark:border-rose-800 font-mono text-[10px] select-all">
+                            {unauthorizedDomainInfo.hostname}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(unauthorizedDomainInfo.hostname);
+                              setCopiedDomain(true);
+                              setTimeout(() => setCopiedDomain(false), 2000);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                          >
+                            {copiedDomain ? (
+                              <>
+                                <Check className="w-3 h-3" /> Copiado
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" /> Copiar
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={`https://console.firebase.google.com/project/${unauthorizedDomainInfo.projectId}/authentication/settings`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold"
+                          >
+                            <span>Firebase Console</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -343,7 +438,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                 <button
                   type="submit"
-                  disabled={isLoading}
+                  disabled={isLoading || isGoogleLoading}
                   className="w-full py-2.5 px-4 bg-[#0079bf] hover:bg-[#026aa7] text-white font-semibold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-60"
                 >
                   {isLoading ? (

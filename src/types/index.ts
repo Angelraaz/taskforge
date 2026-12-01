@@ -75,4 +75,5 @@ export interface NotificationSettings {
 export interface UserSession {
   id: string;
   email: string;
+  authProvider?: 'supabase' | 'google';
 }

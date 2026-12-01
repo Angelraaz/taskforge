@@ -18,8 +18,10 @@ import {
 import { supabase } from '../lib/supabase';
 import {
   signInGoogleAccount,
+  signInWithFirebasePopupOnly,
   signOutGoogleCalendar,
   UnauthorizedDomainError,
+  PopupBlockedError,
 } from '../lib/googleCalendar';
 import { UserSession } from '../types';
 
@@ -47,6 +49,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     hostname: string;
     projectId: string;
   } | null>(null);
+  const [isPopupBlocked, setIsPopupBlocked] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
   if (!isOpen) return null;
@@ -120,20 +123,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleGoogleAuth = async () => {
+  const handleGoogleAuth = async (useFirebaseDirect = false) => {
     setErrorMsg('');
     setSuccessMsg('');
     setUnauthorizedDomainInfo(null);
+    setIsPopupBlocked(false);
     setIsGoogleLoading(true);
     try {
-      const { session } = await signInGoogleAccount();
+      // Trigger popup synchronously inside the click handler before any await
+      const authPromise = useFirebaseDirect
+        ? signInWithFirebasePopupOnly()
+        : signInGoogleAccount();
+      const { session } = await authPromise;
       onUserChange(session);
       setSuccessMsg('¡Sesión con Google iniciada correctamente!');
       setTimeout(() => {
         onClose();
       }, 800);
     } catch (err: unknown) {
-      if (err instanceof UnauthorizedDomainError) {
+      if (err instanceof PopupBlockedError) {
+        setIsPopupBlocked(true);
+        setErrorMsg(err.message);
+      } else if (err instanceof UnauthorizedDomainError) {
         setUnauthorizedDomainInfo({
           hostname: err.hostname,
           projectId: err.projectId,
@@ -265,7 +276,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {/* Google Sign-In Button */}
               <button
                 type="button"
-                onClick={handleGoogleAuth}
+                onClick={() => handleGoogleAuth(false)}
                 disabled={isLoading || isGoogleLoading}
                 className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-300 dark:border-slate-700 rounded-xl font-semibold text-xs flex items-center justify-center gap-2.5 shadow-xs transition-all active:scale-[0.99] disabled:opacity-60"
               >
@@ -386,6 +397,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                       <span>{errorMsg}</span>
                     </div>
+                    {isPopupBlocked && (
+                      <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
+                        <p>
+                          Si estás viendo la app en vista previa o con bloqueo de ventanas emergentes, ábrela en una pestaña propia o intenta de nuevo:
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={typeof window !== 'undefined' ? window.location.href : '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0079bf] hover:bg-[#026aa7] text-white font-semibold"
+                          >
+                            <span>Abrir en pestaña nueva</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleGoogleAuth(true)}
+                            disabled={isGoogleLoading}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
+                          >
+                            <span>Probar método alternativo</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {unauthorizedDomainInfo && (
                       <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
                         <p>

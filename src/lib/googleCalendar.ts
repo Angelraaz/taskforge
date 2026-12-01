@@ -2,14 +2,22 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
+  signInWithCredential,
   GoogleAuthProvider,
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { UserSession } from '../types';
+import { saveStoredGoogleSession, clearStoredGoogleSession } from './storage';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
+const ALL_GOOGLE_SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  ...SCOPES,
+];
 
 const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
@@ -22,6 +30,17 @@ provider.setCustomParameters({ prompt: 'select_account' });
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 let cachedAccountEmail: string | null = null;
+
+type AuthListener = (account: GoogleCalendarAccount | null, hasToken: boolean) => void;
+const authListeners = new Set<AuthListener>();
+
+function notifyCalendarListeners() {
+  const hasToken = Boolean(cachedAccessToken);
+  const account = hasToken
+    ? { email: cachedAccountEmail || auth.currentUser?.email || 'Cuenta de Google conectada' }
+    : null;
+  authListeners.forEach((cb) => cb(account, hasToken));
+}
 
 export interface GoogleCalendarAccount {
   email: string;
@@ -51,6 +70,15 @@ export class UnauthorizedDomainError extends Error {
   }
 }
 
+export class PopupBlockedError extends Error {
+  constructor(
+    message = 'El navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes para este sitio o abre TaskForge en una pestaña nueva.'
+  ) {
+    super(message);
+    this.name = 'PopupBlockedError';
+  }
+}
+
 declare global {
   interface Window {
     google?: {
@@ -59,6 +87,7 @@ declare global {
           initTokenClient: (config: {
             client_id: string;
             scope: string;
+            hint?: string;
             callback: (response: {
               access_token?: string;
               error?: string;
@@ -75,44 +104,39 @@ declare global {
   }
 }
 
-function loadGoogleIdentityScript(): Promise<void> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Entorno de navegador no disponible.'));
-  }
-  if (window.google?.accounts?.oauth2) {
-    return Promise.resolve();
-  }
-
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.google.com/gsi/client"]'
-    );
-    if (existing) {
-      if (window.google?.accounts?.oauth2) {
-        resolve();
-        return;
-      }
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener(
-        'error',
-        () => reject(new Error('No se pudo cargar el servicio de acceso de Google.')),
-        { once: true }
-      );
-      return;
-    }
-
+// Eagerly ensure GIS script tag exists on module load so it is ready BEFORE any click
+if (typeof document !== 'undefined') {
+  const existing = document.querySelector<HTMLScriptElement>(
+    'script[src="https://accounts.google.com/gsi/client"]'
+  );
+  if (!existing) {
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () =>
-      reject(new Error('No se pudo cargar el servicio de acceso de Google.'));
     document.head.appendChild(script);
-  });
+  }
 }
 
-async function resolveCalendarEmailFromToken(accessToken: string): Promise<string> {
+async function resolveGoogleProfileFromToken(
+  accessToken: string
+): Promise<{ email: string; sub?: string }> {
+  try {
+    const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof data.email === 'string' && data.email.length > 0) {
+        return { email: data.email, sub: typeof data.sub === 'string' ? data.sub : undefined };
+      }
+    }
+  } catch {
+    // ignore userinfo failure and fallback to calendar primary summary
+  }
+
   try {
     const res = await fetch(
       'https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=1',
@@ -125,101 +149,114 @@ async function resolveCalendarEmailFromToken(accessToken: string): Promise<strin
     if (res.ok) {
       const data = await res.json();
       if (typeof data.summary === 'string' && data.summary.includes('@')) {
-        return data.summary;
+        return { email: data.summary };
       }
     }
   } catch {
     // ignore email lookup failure
   }
-  return 'Cuenta de Google conectada';
+
+  return { email: auth.currentUser?.email || 'Cuenta de Google conectada' };
 }
 
-async function signInWithGisFallback(): Promise<{
-  account: GoogleCalendarAccount;
+/**
+ * Initiates Google OAuth via GIS Token Client SYNCHRONOUSLY inside the user click handler.
+ * IMPORTANT: No `await` may precede `tokenClient.requestAccessToken(...)`, otherwise browsers
+ * revoke transient user activation and block the popup (`popup_failed_to_open`).
+ */
+function requestGisTokenSync(options?: { prompt?: string }): Promise<{
+  session: UserSession;
   accessToken: string;
 }> {
   const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
-  if (!clientId) {
-    throw new UnauthorizedDomainError(window.location.hostname, firebaseConfig.projectId);
+  const oauth2 = typeof window !== 'undefined' ? window.google?.accounts?.oauth2 : undefined;
+
+  if (!clientId || !oauth2) {
+    return Promise.reject(new Error('GIS_UNAVAILABLE'));
   }
 
-  await loadGoogleIdentityScript();
+  isSigningIn = true;
 
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!oauth2) {
-    throw new UnauthorizedDomainError(window.location.hostname, firebaseConfig.projectId);
-  }
+  return new Promise((resolve, reject) => {
+    try {
+      const tokenClient = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: ALL_GOOGLE_SCOPES.join(' '),
+        hint: auth.currentUser?.email || undefined,
+        callback: async (response) => {
+          try {
+            if (response.error || !response.access_token) {
+              if (response.error === 'access_denied') {
+                reject(new Error('No otorgaste permiso para conectar tu cuenta de Google.'));
+                return;
+              }
+              reject(
+                new Error(
+                  response.error_description ||
+                    response.error ||
+                    'No se obtuvo autorización de Google.'
+                )
+              );
+              return;
+            }
 
-  const token = await new Promise<string>((resolve, reject) => {
-    const tokenClient = oauth2.initTokenClient({
-      client_id: clientId,
-      scope: SCOPES.join(' '),
-      callback: (response) => {
-        if (response.error || !response.access_token) {
-          reject(
-            new Error(
-              response.error_description ||
-                response.error ||
-                'No se obtuvo autorización de Google.'
-            )
-          );
-          return;
-        }
-        resolve(response.access_token);
-      },
-      error_callback: (err) => {
-        if (err?.type === 'popup_closed') {
-          reject(new Error('Cerraste la ventana de Google antes de completar el acceso.'));
-        } else if (err?.type === 'popup_failed_to_open') {
-          reject(
-            new Error(
-              'El navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes e intenta de nuevo.'
-            )
-          );
-        } else {
-          reject(new UnauthorizedDomainError(window.location.hostname, firebaseConfig.projectId));
-        }
-      },
-    });
+            const token = response.access_token;
+            cachedAccessToken = token;
 
-    tokenClient.requestAccessToken({ prompt: 'consent' });
+            const profile = await resolveGoogleProfileFromToken(token);
+            let uid = `google_${(profile.sub || profile.email).replace(/[^a-zA-Z0-9]/g, '_')}`;
+            let email = profile.email;
+
+            // Link/sign into Firebase Auth using the Google OAuth access token (no extra popup)
+            try {
+              const cred = GoogleAuthProvider.credential(null, token);
+              const fbResult = await signInWithCredential(auth, cred);
+              uid = fbResult.user.uid;
+              email = fbResult.user.email || email;
+            } catch {
+              // Keep GIS session even if Firebase Auth throws inside strict iframe profiles
+            }
+
+            cachedAccountEmail = email;
+            const session: UserSession = {
+              id: uid,
+              email,
+              authProvider: 'google',
+            };
+            saveStoredGoogleSession(session);
+            notifyCalendarListeners();
+
+            resolve({ session, accessToken: token });
+          } finally {
+            isSigningIn = false;
+          }
+        },
+        error_callback: (err) => {
+          isSigningIn = false;
+          if (err?.type === 'popup_closed') {
+            reject(new Error('Cerraste la ventana de Google antes de completar el acceso.'));
+          } else if (err?.type === 'popup_failed_to_open') {
+            reject(new PopupBlockedError());
+          } else {
+            reject(new Error(err?.message || 'No se pudo abrir la ventana de inicio de sesión de Google.'));
+          }
+        },
+      });
+
+      tokenClient.requestAccessToken({
+        prompt: options?.prompt ?? 'select_account',
+      });
+    } catch (err) {
+      isSigningIn = false;
+      reject(err);
+    }
   });
-
-  const email = await resolveCalendarEmailFromToken(token);
-  cachedAccessToken = token;
-  cachedAccountEmail = email;
-  return { account: { email }, accessToken: token };
 }
 
-export const initGoogleCalendarAuth = (
-  onAuthChange: (account: GoogleCalendarAccount | null, hasToken: boolean) => void
-) => {
-  return onAuthStateChanged(auth, (user) => {
-    if (cachedAccessToken) {
-      const email = user?.email || cachedAccountEmail || 'Cuenta de Google conectada';
-      onAuthChange({ email }, true);
-      return;
-    }
-
-    if (!isSigningIn) {
-      cachedAccessToken = null;
-      cachedAccountEmail = null;
-      onAuthChange(null, false);
-    }
-  });
-};
-
-export const subscribeFirebaseGoogleUser = (
-  onUserChange: (user: User | null) => void
-) => {
-  return onAuthStateChanged(auth, (user) => {
-    onUserChange(user);
-  });
-};
-
-export const getCurrentFirebaseGoogleUser = (): User | null => auth.currentUser;
-
-export const signInGoogleAccount = async (): Promise<{
+/**
+ * Initiates Firebase signInWithPopup SYNCHRONOUSLY inside a user click handler.
+ */
+export const signInWithFirebasePopupOnly = async (): Promise<{
   session: UserSession;
   accessToken: string;
 }> => {
@@ -232,73 +269,98 @@ export const signInGoogleAccount = async (): Promise<{
     }
     const email = result.user.email || 'usuario@google.com';
     cachedAccountEmail = email;
+    const session: UserSession = {
+      id: result.user.uid,
+      email,
+      authProvider: 'google',
+    };
+    saveStoredGoogleSession(session);
+    notifyCalendarListeners();
     return {
-      session: {
-        id: result.user.uid,
-        email,
-        authProvider: 'google',
-      },
+      session,
       accessToken: cachedAccessToken || '',
     };
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
     const message = err instanceof Error ? err.message : '';
 
+    if (code === 'auth/popup-blocked') {
+      throw new PopupBlockedError();
+    }
     if (
       code === 'auth/unauthorized-domain' ||
-      code === 'auth/operation-not-allowed' ||
-      code === 'auth/internal-error' ||
       message.includes('auth/unauthorized-domain')
     ) {
-      try {
-        const gisResult = await signInWithGisFallback();
-        return {
-          session: {
-            id: `google_${gisResult.account.email.replace(/[^a-zA-Z0-9]/g, '_')}`,
-            email: gisResult.account.email,
-            authProvider: 'google',
-          },
-          accessToken: gisResult.accessToken,
-        };
-      } catch (gisErr: unknown) {
-        if (gisErr instanceof UnauthorizedDomainError) {
-          throw gisErr;
-        }
-        const gisMsg = gisErr instanceof Error ? gisErr.message : '';
-        if (
-          gisMsg.includes('Cerraste la ventana') ||
-          gisMsg.includes('bloqueó la ventana')
-        ) {
-          throw gisErr;
-        }
-        throw new UnauthorizedDomainError(window.location.hostname, firebaseConfig.projectId);
-      }
+      throw new UnauthorizedDomainError(window.location.hostname, firebaseConfig.projectId);
     }
-
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw new Error('Cerraste la ventana de Google antes de completar el inicio de sesión.');
     }
-    if (code === 'auth/popup-blocked') {
-      throw new Error(
-        'El navegador bloqueó la ventana emergente. Habilita las ventanas emergentes e intenta de nuevo.'
-      );
-    }
-
     throw err;
   } finally {
     isSigningIn = false;
   }
 };
 
+export const initGoogleCalendarAuth = (
+  onAuthChange: (account: GoogleCalendarAccount | null, hasToken: boolean) => void
+) => {
+  authListeners.add(onAuthChange);
+
+  const unsubFirebase = onAuthStateChanged(auth, (user) => {
+    if (cachedAccessToken) {
+      const email = user?.email || cachedAccountEmail || 'Cuenta de Google conectada';
+      onAuthChange({ email }, true);
+      return;
+    }
+
+    if (!isSigningIn) {
+      cachedAccessToken = null;
+      cachedAccountEmail = null;
+      onAuthChange(null, false);
+    }
+  });
+
+  return () => {
+    authListeners.delete(onAuthChange);
+    unsubFirebase();
+  };
+};
+
+export const subscribeFirebaseGoogleUser = (
+  onUserChange: (user: User | null) => void
+) => {
+  return onAuthStateChanged(auth, (user) => {
+    onUserChange(user);
+  });
+};
+
+export const getCurrentFirebaseGoogleUser = (): User | null => auth.currentUser;
+
+export const signInGoogleAccount = (options?: {
+  prompt?: string;
+}): Promise<{
+  session: UserSession;
+  accessToken: string;
+}> => {
+  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+  const oauth2 = typeof window !== 'undefined' ? window.google?.accounts?.oauth2 : undefined;
+
+  // Prefer preloaded GIS Token Client synchronously on click (single popup, works inside iframes
+  // without Firebase 3rd-party iframe cookie partitioning issues).
+  if (clientId && oauth2) {
+    return requestGisTokenSync(options);
+  }
+
+  // Fallback ONLY if GIS script was not loaded yet (called synchronously to preserve user gesture)
+  return signInWithFirebasePopupOnly();
+};
+
 export const signInGoogleCalendar = async (): Promise<{
   account: GoogleCalendarAccount;
   accessToken: string;
 }> => {
-  const res = await signInGoogleAccount();
-  if (!res.accessToken) {
-    // User signed in via Firebase without granting Calendar scope token; request via GIS
-    return await signInWithGisFallback();
-  }
+  const res = await signInGoogleAccount({ prompt: 'consent' });
   return {
     account: { email: res.session.email },
     accessToken: res.accessToken,
@@ -309,6 +371,9 @@ export const signOutGoogleCalendar = async (): Promise<void> => {
   const tokenToRevoke = cachedAccessToken;
   cachedAccessToken = null;
   cachedAccountEmail = null;
+  clearStoredGoogleSession();
+  notifyCalendarListeners();
+
   if (tokenToRevoke && window.google?.accounts?.oauth2?.revoke) {
     try {
       window.google.accounts.oauth2.revoke(tokenToRevoke);
@@ -361,6 +426,7 @@ export async function listGoogleCalendarEvents(
   if (res.status === 401) {
     cachedAccessToken = null;
     cachedAccountEmail = null;
+    notifyCalendarListeners();
     throw new Error('Tu sesión de Google Calendar expiró. Vuelve a conectarte.');
   }
 
@@ -470,6 +536,7 @@ export async function createGoogleCalendarEvent(params: {
   if (res.status === 401) {
     cachedAccessToken = null;
     cachedAccountEmail = null;
+    notifyCalendarListeners();
     throw new Error('Tu sesión de Google Calendar expiró. Vuelve a conectarte.');
   }
 

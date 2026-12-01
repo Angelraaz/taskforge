@@ -1,4 +1,4 @@
-import { Board, NotificationSettings, TaskCard, BoardColumn } from '../types';
+import { Board, NotificationSettings, UserSession } from '../types';
 
 const STORAGE_KEY = 'taskforge_app_state_v2';
 const NOTIF_STORAGE_KEY = 'taskforge_notifications_config';
@@ -264,5 +264,44 @@ export function saveUserScopedBoards(uid: string, boards: Board[]): void {
     localStorage.setItem(`${GOOGLE_USER_BOARDS_PREFIX}${uid}`, JSON.stringify(boards));
   } catch (e) {
     console.error('Error saving user scoped boards:', e);
+  }
+}
+
+const GOOGLE_USER_PROFILE_KEY = 'taskforge_google_profile_v1';
+
+export function getStoredGoogleSession(): UserSession | null {
+  try {
+    const raw = localStorage.getItem(GOOGLE_USER_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.id === 'string' && typeof parsed.email === 'string') {
+      return { id: parsed.id, email: parsed.email, authProvider: 'google' };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveStoredGoogleSession(session: UserSession): void {
+  try {
+    localStorage.setItem(
+      GOOGLE_USER_PROFILE_KEY,
+      JSON.stringify({
+        id: session.id,
+        email: session.email,
+        authProvider: 'google',
+      })
+    );
+  } catch (e) {
+    console.error('Error saving Google profile:', e);
+  }
+}
+
+export function clearStoredGoogleSession(): void {
+  try {
+    localStorage.removeItem(GOOGLE_USER_PROFILE_KEY);
+  } catch {
+    // ignore
   }
 }

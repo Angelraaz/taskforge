@@ -14,6 +14,7 @@ import {
   saveBoards,
   getUserScopedBoards,
   saveUserScopedBoards,
+  getStoredGoogleSession,
   getNotificationSettings,
   saveNotificationSettings,
   saveJoinedBoardId,
@@ -178,6 +179,7 @@ export default function App() {
           await loadAuthoritativeData(user.id);
         } else {
           const fbUser = getCurrentFirebaseGoogleUser();
+          const storedGoogle = fbUser ? null : getStoredGoogleSession();
           if (fbUser) {
             hadFirebaseUser = true;
             const googleUser: UserSession = {
@@ -187,6 +189,12 @@ export default function App() {
             };
             const googleBoards = getUserScopedBoards(fbUser.uid);
             setCurrentUser(googleUser);
+            setBoards(googleBoards);
+            setActiveBoardId(googleBoards[0]?.id || '');
+            setSyncStatus('synced');
+          } else if (storedGoogle) {
+            const googleBoards = getUserScopedBoards(storedGoogle.id);
+            setCurrentUser(storedGoogle);
             setBoards(googleBoards);
             setActiveBoardId(googleBoards[0]?.id || '');
             setSyncStatus('synced');

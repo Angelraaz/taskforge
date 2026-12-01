@@ -21,12 +21,14 @@ import { getLocalDateString } from '../lib/dateUtils';
 import {
   initGoogleCalendarAuth,
   signInGoogleCalendar,
+  signInWithFirebasePopupOnly,
   signOutGoogleCalendar,
   listGoogleCalendarEvents,
   createGoogleCalendarEvent,
   getGoogleCalendarToken,
   getGoogleCalendarAccount,
   UnauthorizedDomainError,
+  PopupBlockedError,
   GoogleCalendarAccount,
   GoogleCalendarEvent,
 } from '../lib/googleCalendar';
@@ -76,6 +78,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     hostname: string;
     projectId: string;
   } | null>(null);
+  const [isPopupBlocked, setIsPopupBlocked] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [calendarSuccess, setCalendarSuccess] = useState<string | null>(null);
 
@@ -143,17 +146,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   }, [pendingTaskToSync, onClearPendingTaskToSync]);
 
-  const handleConnectGoogle = async () => {
+  const handleConnectGoogle = async (useFirebaseDirect = false) => {
     setCalendarError(null);
     setUnauthorizedDomainInfo(null);
+    setIsPopupBlocked(false);
     setIsConnectingGoogle(true);
     try {
-      const res = await signInGoogleCalendar();
+      const connectPromise = useFirebaseDirect
+        ? signInWithFirebasePopupOnly().then((r) => ({
+            account: { email: r.session.email },
+            accessToken: r.accessToken,
+          }))
+        : signInGoogleCalendar();
+      const res = await connectPromise;
       setGoogleAccount(res.account);
       setHasCalendarToken(true);
       await fetchMonthEvents();
     } catch (err: unknown) {
-      if (err instanceof UnauthorizedDomainError) {
+      if (err instanceof PopupBlockedError) {
+        setIsPopupBlocked(true);
+        setCalendarError(err.message);
+      } else if (err instanceof UnauthorizedDomainError) {
         setUnauthorizedDomainInfo({
           hostname: err.hostname,
           projectId: err.projectId,
@@ -314,7 +327,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             /* Official Google Sign-In Styled Button */
             <button
               type="button"
-              onClick={handleConnectGoogle}
+              onClick={() => handleConnectGoogle(false)}
               disabled={isConnectingGoogle}
               className="inline-flex items-center gap-2.5 px-4 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-300 dark:border-slate-700 text-xs font-semibold shadow-xs transition-all active:scale-98 disabled:opacity-60"
             >
@@ -363,11 +376,39 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               onClick={() => {
                 setCalendarError(null);
                 setUnauthorizedDomainInfo(null);
+                setIsPopupBlocked(false);
               }}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {isPopupBlocked && (
+            <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
+              <p>
+                Si el navegador bloquea ventanas emergentes dentro de la vista previa, abre TaskForge en una pestaña nueva o prueba el acceso alternativo:
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0079bf] hover:bg-[#026aa7] text-white font-semibold"
+                >
+                  <span>Abrir en pestaña nueva</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => handleConnectGoogle(true)}
+                  disabled={isConnectingGoogle}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
+                >
+                  <span>Probar método alternativo</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {unauthorizedDomainInfo && (
             <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
@@ -672,7 +713,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={handleConnectGoogle}
+                  onClick={() => handleConnectGoogle(false)}
                   disabled={isConnectingGoogle}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0079bf] text-white text-xs font-bold disabled:opacity-60"
                 >

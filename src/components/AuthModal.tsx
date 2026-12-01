@@ -18,10 +18,12 @@ import {
 import { supabase } from '../lib/supabase';
 import {
   signInGoogleAccount,
-  signInWithFirebasePopupOnly,
+  signInGoogleWithRedirect,
   signOutGoogleCalendar,
   UnauthorizedDomainError,
   PopupBlockedError,
+  IframeAuthRestrictedError,
+  isRunningInIframe,
 } from '../lib/googleCalendar';
 import { UserSession } from '../types';
 
@@ -50,6 +52,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     projectId: string;
   } | null>(null);
   const [isPopupBlocked, setIsPopupBlocked] = useState(false);
+  const [isIframeRestricted, setIsIframeRestricted] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
 
   if (!isOpen) return null;
@@ -123,18 +126,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleGoogleAuth = async (useFirebaseDirect = false) => {
+  const handleGoogleAuth = async (useRedirect = false) => {
     setErrorMsg('');
     setSuccessMsg('');
     setUnauthorizedDomainInfo(null);
     setIsPopupBlocked(false);
+    setIsIframeRestricted(false);
     setIsGoogleLoading(true);
     try {
-      // Trigger popup synchronously inside the click handler before any await
-      const authPromise = useFirebaseDirect
-        ? signInWithFirebasePopupOnly()
-        : signInGoogleAccount();
-      const { session } = await authPromise;
+      if (useRedirect) {
+        await signInGoogleWithRedirect();
+        return;
+      }
+      const { session } = await signInGoogleAccount();
       onUserChange(session);
       setSuccessMsg('¡Sesión con Google iniciada correctamente!');
       setTimeout(() => {
@@ -143,6 +147,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } catch (err: unknown) {
       if (err instanceof PopupBlockedError) {
         setIsPopupBlocked(true);
+        setErrorMsg(err.message);
+      } else if (err instanceof IframeAuthRestrictedError) {
+        setIsIframeRestricted(true);
         setErrorMsg(err.message);
       } else if (err instanceof UnauthorizedDomainError) {
         setUnauthorizedDomainInfo({
@@ -397,10 +404,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                       <span>{errorMsg}</span>
                     </div>
-                    {isPopupBlocked && (
+                    {(isPopupBlocked || isIframeRestricted) && (
                       <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
                         <p>
-                          Si estás viendo la app en vista previa o con bloqueo de ventanas emergentes, ábrela en una pestaña propia o intenta de nuevo:
+                          {isRunningInIframe()
+                            ? 'Para evitar restricciones de la vista previa, abre TaskForge en una pestaña nueva e inicia sesión allí:'
+                            : 'Puedes habilitar ventanas emergentes o continuar mediante redirección segura:'}
                         </p>
                         <div className="flex flex-wrap items-center gap-2">
                           <a
@@ -412,14 +421,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                             <span>Abrir en pestaña nueva</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
-                          <button
-                            type="button"
-                            onClick={() => handleGoogleAuth(true)}
-                            disabled={isGoogleLoading}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
-                          >
-                            <span>Probar método alternativo</span>
-                          </button>
+                          {!isRunningInIframe() && (
+                            <button
+                              type="button"
+                              onClick={() => handleGoogleAuth(true)}
+                              disabled={isGoogleLoading}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
+                            >
+                              <span>Continuar por redirección</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}

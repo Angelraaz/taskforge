@@ -26,6 +26,7 @@ import { supabase } from './lib/supabase';
 import {
   getCurrentFirebaseGoogleUser,
   subscribeFirebaseGoogleUser,
+  resolveGoogleRedirectResult,
 } from './lib/googleCalendar';
 import {
   fetchAuthoritativeBoards,
@@ -178,9 +179,19 @@ export default function App() {
           setCurrentUser(user);
           await loadAuthoritativeData(user.id);
         } else {
+          const redirectSession = await resolveGoogleRedirectResult();
+          if (!mounted) return;
+
           const fbUser = getCurrentFirebaseGoogleUser();
-          const storedGoogle = fbUser ? null : getStoredGoogleSession();
-          if (fbUser) {
+          const storedGoogle = redirectSession || (fbUser ? null : getStoredGoogleSession());
+          if (redirectSession) {
+            hadFirebaseUser = Boolean(fbUser);
+            const googleBoards = getUserScopedBoards(redirectSession.id);
+            setCurrentUser(redirectSession);
+            setBoards(googleBoards);
+            setActiveBoardId(googleBoards[0]?.id || '');
+            setSyncStatus('synced');
+          } else if (fbUser) {
             hadFirebaseUser = true;
             const googleUser: UserSession = {
               id: fbUser.uid,

@@ -21,7 +21,7 @@ import { getLocalDateString } from '../lib/dateUtils';
 import {
   initGoogleCalendarAuth,
   signInGoogleCalendar,
-  signInWithFirebasePopupOnly,
+  signInGoogleWithRedirect,
   signOutGoogleCalendar,
   listGoogleCalendarEvents,
   createGoogleCalendarEvent,
@@ -29,6 +29,8 @@ import {
   getGoogleCalendarAccount,
   UnauthorizedDomainError,
   PopupBlockedError,
+  IframeAuthRestrictedError,
+  isRunningInIframe,
   GoogleCalendarAccount,
   GoogleCalendarEvent,
 } from '../lib/googleCalendar';
@@ -79,6 +81,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     projectId: string;
   } | null>(null);
   const [isPopupBlocked, setIsPopupBlocked] = useState(false);
+  const [isIframeRestricted, setIsIframeRestricted] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [calendarSuccess, setCalendarSuccess] = useState<string | null>(null);
 
@@ -146,25 +149,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     }
   }, [pendingTaskToSync, onClearPendingTaskToSync]);
 
-  const handleConnectGoogle = async (useFirebaseDirect = false) => {
+  const handleConnectGoogle = async (useRedirect = false) => {
     setCalendarError(null);
     setUnauthorizedDomainInfo(null);
     setIsPopupBlocked(false);
+    setIsIframeRestricted(false);
     setIsConnectingGoogle(true);
     try {
-      const connectPromise = useFirebaseDirect
-        ? signInWithFirebasePopupOnly().then((r) => ({
-            account: { email: r.session.email },
-            accessToken: r.accessToken,
-          }))
-        : signInGoogleCalendar();
-      const res = await connectPromise;
+      if (useRedirect) {
+        await signInGoogleWithRedirect();
+        return;
+      }
+      const res = await signInGoogleCalendar();
       setGoogleAccount(res.account);
       setHasCalendarToken(true);
       await fetchMonthEvents();
     } catch (err: unknown) {
       if (err instanceof PopupBlockedError) {
         setIsPopupBlocked(true);
+        setCalendarError(err.message);
+      } else if (err instanceof IframeAuthRestrictedError) {
+        setIsIframeRestricted(true);
         setCalendarError(err.message);
       } else if (err instanceof UnauthorizedDomainError) {
         setUnauthorizedDomainInfo({
@@ -377,16 +382,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 setCalendarError(null);
                 setUnauthorizedDomainInfo(null);
                 setIsPopupBlocked(false);
+                setIsIframeRestricted(false);
               }}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {isPopupBlocked && (
+          {(isPopupBlocked || isIframeRestricted) && (
             <div className="pl-6 space-y-2 text-[11px] text-rose-800 dark:text-rose-200">
               <p>
-                Si el navegador bloquea ventanas emergentes dentro de la vista previa, abre TaskForge en una pestaña nueva o prueba el acceso alternativo:
+                {isRunningInIframe()
+                  ? 'Para evitar restricciones del marco de vista previa, abre TaskForge en una pestaña nueva y conecta tu calendario allí:'
+                  : 'Puedes habilitar ventanas emergentes o continuar mediante redirección segura:'}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <a
@@ -398,14 +406,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <span>Abrir en pestaña nueva</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
-                <button
-                  type="button"
-                  onClick={() => handleConnectGoogle(true)}
-                  disabled={isConnectingGoogle}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
-                >
-                  <span>Probar método alternativo</span>
-                </button>
+                {!isRunningInIframe() && (
+                  <button
+                    type="button"
+                    onClick={() => handleConnectGoogle(true)}
+                    disabled={isConnectingGoogle}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-100/60"
+                  >
+                    <span>Continuar por redirección</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

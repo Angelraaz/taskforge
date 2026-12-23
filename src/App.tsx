@@ -34,6 +34,7 @@ import {
   createBoardInSupabase,
   createBoardFromTemplateInSupabase,
   updateBoardInSupabase,
+  updateBoardMembersInSupabase,
   deleteBoardInSupabase,
   createColumnInSupabase,
   updateColumnInSupabase,
@@ -1171,52 +1172,111 @@ export default function App() {
       joinedAt: getLocalDateString(),
     };
 
+    const nextMembers = [...(activeBoard.members || []), newMember];
+
     setBoards((prev) => {
       const updated = prev.map((b) =>
-        b.id === activeBoard.id
-          ? {
-              ...b,
-              members: [...(b.members || []), newMember],
-            }
-          : b
+        b.id === activeBoard.id ? { ...b, members: nextMembers } : b
       );
       persistLocalBoards(currentUser, updated);
       return updated;
     });
+
+    if (isSupabaseUser) {
+      updateBoardMembersInSupabase(activeBoard.id, nextMembers).catch((err) => {
+        console.warn('Error al sincronizar miembro agregado:', err);
+      });
+    }
+  };
+
+  const handleImportMembers = (
+    membersToAdd: Array<Omit<BoardMember, 'id' | 'joinedAt'>>
+  ): number => {
+    if (!activeBoard || membersToAdd.length === 0) return 0;
+
+    const existing = activeBoard.members || [];
+    const seen = new Set(
+      existing.map((m) =>
+        m.email?.trim()
+          ? `email:${m.email.trim().toLowerCase()}`
+          : `name:${m.name.trim().toLowerCase()}`
+      )
+    );
+
+    const today = getLocalDateString();
+    const added: BoardMember[] = [];
+    for (const candidate of membersToAdd) {
+      const key = candidate.email?.trim()
+        ? `email:${candidate.email.trim().toLowerCase()}`
+        : `name:${candidate.name.trim().toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      added.push({
+        ...candidate,
+        id: `member-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        joinedAt: today,
+      });
+    }
+
+    if (added.length === 0) return 0;
+
+    const nextMembers = [...existing, ...added];
+
+    setBoards((prev) => {
+      const updated = prev.map((b) =>
+        b.id === activeBoard.id ? { ...b, members: nextMembers } : b
+      );
+      persistLocalBoards(currentUser, updated);
+      return updated;
+    });
+
+    if (isSupabaseUser) {
+      updateBoardMembersInSupabase(activeBoard.id, nextMembers).catch((err) => {
+        console.warn('Error al sincronizar miembros importados:', err);
+      });
+    }
+
+    return added.length;
   };
 
   const handleRemoveMember = (memberId: string) => {
     if (!activeBoard) return;
+    const nextMembers = (activeBoard.members || []).filter((m) => m.id !== memberId);
+
     setBoards((prev) => {
       const updated = prev.map((b) =>
-        b.id === activeBoard.id
-          ? {
-              ...b,
-              members: (b.members || []).filter((m) => m.id !== memberId),
-            }
-          : b
+        b.id === activeBoard.id ? { ...b, members: nextMembers } : b
       );
       persistLocalBoards(currentUser, updated);
       return updated;
     });
+
+    if (isSupabaseUser) {
+      updateBoardMembersInSupabase(activeBoard.id, nextMembers).catch((err) => {
+        console.warn('Error al sincronizar miembro eliminado:', err);
+      });
+    }
   };
 
   const handleUpdateMemberRole = (memberId: string, newRole: BoardMember['role']) => {
     if (!activeBoard) return;
+    const nextMembers = (activeBoard.members || []).map((m) =>
+      m.id === memberId ? { ...m, role: newRole } : m
+    );
+
     setBoards((prev) => {
       const updated = prev.map((b) =>
-        b.id === activeBoard.id
-          ? {
-              ...b,
-              members: (b.members || []).map((m) =>
-                m.id === memberId ? { ...m, role: newRole } : m
-              ),
-            }
-          : b
+        b.id === activeBoard.id ? { ...b, members: nextMembers } : b
       );
       persistLocalBoards(currentUser, updated);
       return updated;
     });
+
+    if (isSupabaseUser) {
+      updateBoardMembersInSupabase(activeBoard.id, nextMembers).catch((err) => {
+        console.warn('Error al sincronizar rol de miembro:', err);
+      });
+    }
   };
 
   const handleJoinBoardWithCode = async (
@@ -1603,7 +1663,9 @@ export default function App() {
           isOpen={isWorkgroupOpen}
           onClose={() => setIsWorkgroupOpen(false)}
           board={activeBoard}
+          allBoards={boards}
           onAddMember={handleAddMember}
+          onImportMembers={handleImportMembers}
           onRemoveMember={handleRemoveMember}
           onUpdateMemberRole={handleUpdateMemberRole}
           onJoinBoardWithCode={handleJoinBoardWithCode}

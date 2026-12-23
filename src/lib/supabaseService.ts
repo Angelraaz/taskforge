@@ -549,6 +549,27 @@ export async function updateBoardInSupabase(
 }
 
 /**
+ * Persist updated collaborator list for a board in Supabase.
+ */
+export async function updateBoardMembersInSupabase(
+  boardId: string,
+  members: BoardMember[]
+): Promise<void> {
+  const { error } = await supabase
+    .from('boards')
+    .update({ members })
+    .eq('id', boardId);
+
+  if (error) {
+    if (error.message && error.message.includes('members')) {
+      console.warn('La columna "members" aún no existe en Supabase:', error.message);
+      return;
+    }
+    throw new Error(`Error al guardar colaboradores: ${error.message}`);
+  }
+}
+
+/**
  * Delete a board with safe cascading deletion of cards & columns.
  */
 export async function deleteBoardInSupabase(boardId: string): Promise<void> {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   X,
   Users,
@@ -15,6 +15,7 @@ import {
   Link as LinkIcon,
   Loader2,
   AlertCircle,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { Board, BoardMember } from '../types';
 
@@ -22,7 +23,9 @@ interface WorkgroupModalProps {
   isOpen: boolean;
   onClose: () => void;
   board: Board;
+  allBoards?: Board[];
   onAddMember: (member: Omit<BoardMember, 'id' | 'joinedAt'>) => void;
+  onImportMembers?: (members: Array<Omit<BoardMember, 'id' | 'joinedAt'>>) => number;
   onRemoveMember: (memberId: string) => void;
   onUpdateMemberRole: (memberId: string, newRole: BoardMember['role']) => void;
   onJoinBoardWithCode?: (code: string) => Promise<{ success: boolean; message: string }> | void;
@@ -38,17 +41,23 @@ const MEMBER_AVATAR_COLORS = [
   '#ec4899', // Pink
 ];
 
+function getMemberKey(member: Pick<BoardMember, 'name' | 'email'>): string {
+  const cleanEmail = (member.email || '').trim().toLowerCase();
+  if (cleanEmail) return `email:${cleanEmail}`;
+  return `name:${(member.name || '').trim().toLowerCase()}`;
+}
+
 export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
   isOpen,
   onClose,
   board,
+  allBoards = [],
   onAddMember,
+  onImportMembers,
   onRemoveMember,
   onUpdateMemberRole,
   onJoinBoardWithCode,
 }) => {
-  if (!isOpen) return null;
-
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<BoardMember['role']>('member');
@@ -58,28 +67,89 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
   const [isJoining, setIsJoining] = useState(false);
   const [joinFeedback, setJoinFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  // Cross-board member import state
+  const [sourceBoardId, setSourceBoardId] = useState<string>('all');
+  const [selectedImportKeys, setSelectedImportKeys] = useState<string[]>([]);
+  const [importRole, setImportRole] = useState<BoardMember['role']>('member');
+  const [importFeedback, setImportFeedback] = useState<{ type: 'success' | 'info'; message: string } | null>(null);
+
+  const members = useMemo<BoardMember[]>(() => {
+    return board.members || [
+      {
+        id: 'owner-1',
+        name: 'Tú (Propietario)',
+        email: 'organizador@taskforge.app',
+        role: 'owner',
+        avatarColor: '#6366f1',
+        joinedAt: new Date().toISOString().slice(0, 10),
+      },
+    ];
+  }, [board.members]);
+
+  const currentMemberKeys = useMemo(() => {
+    return new Set(members.map((m) => getMemberKey(m)));
+  }, [members]);
+
+  const otherBoards = useMemo(() => {
+    return allBoards.filter((b) => b.id !== board.id);
+  }, [allBoards, board.id]);
+
+  // Unique candidates from other boards (tagged with whether they are already in current board)
+  const importCandidates = useMemo(() => {
+    const candidateMap = new Map<
+      string,
+      {
+        key: string;
+        member: BoardMember;
+        sourceBoardNames: string[];
+        alreadyInCurrent: boolean;
+      }
+    >();
+
+    const sourceList =
+      sourceBoardId === 'all'
+        ? otherBoards
+        : otherBoards.filter((b) => b.id === sourceBoardId);
+
+    for (const srcBoard of sourceList) {
+      for (const m of srcBoard.members || []) {
+        const key = getMemberKey(m);
+        if (!key) continue;
+        const existing = candidateMap.get(key);
+        if (existing) {
+          if (!existing.sourceBoardNames.includes(srcBoard.name)) {
+            existing.sourceBoardNames.push(srcBoard.name);
+          }
+        } else {
+          candidateMap.set(key, {
+            key,
+            member: m,
+            sourceBoardNames: [srcBoard.name],
+            alreadyInCurrent: currentMemberKeys.has(key),
+          });
+        }
+      }
+    }
+
+    return Array.from(candidateMap.values());
+  }, [otherBoards, sourceBoardId, currentMemberKeys]);
+
+  const selectableCandidateKeys = useMemo(() => {
+    return importCandidates.filter((c) => !c.alreadyInCurrent).map((c) => c.key);
+  }, [importCandidates]);
+
+  if (!isOpen) return null;
+
   // Generate deterministic or stored invite code
   const inviteCode = board.inviteCode || `TASK-${board.id.slice(-4).toUpperCase()}`;
   const shareableUrl = typeof window !== 'undefined'
     ? `${window.location.origin}${window.location.pathname}?board=${inviteCode}`
     : `https://taskforge.app/?board=${inviteCode}`;
 
-  const members = board.members || [
-    {
-      id: 'owner-1',
-      name: 'Tú (Propietario)',
-      email: 'organizador@taskforge.app',
-      role: 'owner',
-      avatarColor: '#6366f1',
-      joinedAt: new Date().toISOString().slice(0, 10),
-    },
-  ];
-
   const handleInviteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
-    // Pick random or cycle avatar color
     const randomColor =
       MEMBER_AVATAR_COLORS[Math.floor(Math.random() * MEMBER_AVATAR_COLORS.length)];
 
@@ -93,6 +163,62 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
     setName('');
     setEmail('');
     setRole('member');
+  };
+
+  const handleToggleImportKey = (key: string) => {
+    setImportFeedback(null);
+    setSelectedImportKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+
+  const handleToggleSelectAllImport = () => {
+    setImportFeedback(null);
+    const allSelected =
+      selectableCandidateKeys.length > 0 &&
+      selectableCandidateKeys.every((k) => selectedImportKeys.includes(k));
+    setSelectedImportKeys(allSelected ? [] : selectableCandidateKeys);
+  };
+
+  const handleImportSelectedMembers = () => {
+    const chosen = importCandidates.filter(
+      (c) => !c.alreadyInCurrent && selectedImportKeys.includes(c.key)
+    );
+    if (chosen.length === 0) return;
+
+    const payloads: Array<Omit<BoardMember, 'id' | 'joinedAt'>> = chosen.map((c) => ({
+      name: c.member.name,
+      email: c.member.email,
+      role: importRole,
+      avatarColor:
+        c.member.avatarColor ||
+        MEMBER_AVATAR_COLORS[Math.floor(Math.random() * MEMBER_AVATAR_COLORS.length)],
+    }));
+
+    let addedCount = 0;
+    if (onImportMembers) {
+      addedCount = onImportMembers(payloads);
+    } else {
+      payloads.forEach((p) => onAddMember(p));
+      addedCount = payloads.length;
+    }
+
+    setSelectedImportKeys([]);
+    if (addedCount > 0) {
+      setImportFeedback({
+        type: 'success',
+        message:
+          addedCount === 1
+            ? 'Se agregó 1 persona a este tablero.'
+            : `Se agregaron ${addedCount} personas a este tablero.`,
+      });
+    } else {
+      setImportFeedback({
+        type: 'info',
+        message: 'Las personas seleccionadas ya están en este tablero.',
+      });
+    }
+    setTimeout(() => setImportFeedback(null), 3500);
   };
 
   const handleCopyCode = async () => {
@@ -187,6 +313,7 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
           >
@@ -213,7 +340,6 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
             </p>
 
             <div className="flex items-center gap-2 pt-1 flex-wrap sm:flex-nowrap">
-              {/* Code badge */}
               <div className="flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 rounded-lg border border-indigo-200 dark:border-indigo-700 font-mono text-xs font-bold text-slate-800 dark:text-white flex-1 min-w-[120px]">
                 <Sparkles className="w-3 h-3 text-amber-500" />
                 <span>{inviteCode}</span>
@@ -238,6 +364,147 @@ export const WorkgroupModal: React.FC<WorkgroupModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Import members from another board */}
+          {otherBoards.length > 0 && (
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-500" />
+                Agregar Personas desde Otro Tablero
+              </h3>
+
+              <div className="space-y-3 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 rounded-xl border border-emerald-200/70 dark:border-emerald-800/60">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <select
+                    value={sourceBoardId}
+                    onChange={(e) => {
+                      setSourceBoardId(e.target.value);
+                      setSelectedImportKeys([]);
+                      setImportFeedback(null);
+                    }}
+                    className="flex-1 text-xs font-medium px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500"
+                  >
+                    <option value="all">Todos mis otros tableros ({otherBoards.length})</option>
+                    {otherBoards.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({(b.members || []).length})
+                      </option>
+                    ))}
+                  </select>
+
+                  {selectableCandidateKeys.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleSelectAllImport}
+                      className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline whitespace-nowrap px-1"
+                    >
+                      {selectableCandidateKeys.every((k) => selectedImportKeys.includes(k))
+                        ? 'Desmarcar todos'
+                        : 'Seleccionar todos'}
+                    </button>
+                  )}
+                </div>
+
+                {importCandidates.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No hay personas registradas en los otros tableros seleccionados.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto custom-scroll pr-0.5">
+                    {importCandidates.map((candidate) => {
+                      const isChecked = selectedImportKeys.includes(candidate.key);
+                      return (
+                        <label
+                          key={candidate.key}
+                          className={`flex items-center justify-between gap-2.5 p-2 rounded-xl border transition-colors ${
+                            candidate.alreadyInCurrent
+                              ? 'bg-slate-100/70 dark:bg-slate-800/40 border-slate-200/60 dark:border-slate-700/50 opacity-65 cursor-not-allowed'
+                              : isChecked
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400 dark:border-emerald-700 cursor-pointer'
+                              : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-300 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              disabled={candidate.alreadyInCurrent}
+                              checked={candidate.alreadyInCurrent || isChecked}
+                              onChange={() => handleToggleImportKey(candidate.key)}
+                              className="w-3.5 h-3.5 rounded accent-emerald-600 flex-shrink-0"
+                            />
+                            <div
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-bold flex-shrink-0 shadow-xs"
+                              style={{ backgroundColor: candidate.member.avatarColor || '#10b981' }}
+                            >
+                              {candidate.member.name.slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {candidate.member.name}
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                {candidate.member.email} · {candidate.sourceBoardNames.join(', ')}
+                              </div>
+                            </div>
+                          </div>
+
+                          {candidate.alreadyInCurrent && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 whitespace-nowrap flex-shrink-0">
+                              Ya está aquí
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectableCandidateKeys.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 pt-1 flex-wrap sm:flex-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        Rol al agregar:
+                      </span>
+                      <select
+                        value={importRole}
+                        onChange={(e) => setImportRole(e.target.value as BoardMember['role'])}
+                        className="text-xs font-medium px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500"
+                      >
+                        <option value="admin">Admin</option>
+                        <option value="member">Editor</option>
+                        <option value="viewer">Observador</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={selectedImportKeys.length === 0}
+                      onClick={handleImportSelectedMembers}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-semibold rounded-xl transition-all shadow-sm flex items-center gap-1.5"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>
+                        Agregar {selectedImportKeys.length > 0 ? `(${selectedImportKeys.length})` : ''}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {importFeedback && (
+                  <div
+                    className={`p-2 rounded-xl text-xs font-semibold flex items-center gap-2 border ${
+                      importFeedback.type === 'success'
+                        ? 'bg-emerald-100/70 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>{importFeedback.message}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Add member form */}
           <div className="space-y-3">

@@ -506,6 +506,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </form>
             </div>
           )}
+          <div className="mt-5 pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+            <a
+              href="./privacidad.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#0079bf] dark:hover:text-sky-400 underline underline-offset-2 transition-colors"
+            >
+              Política de Privacidad
+            </a>
+            <span aria-hidden="true">·</span>
+            <a
+              href="./terminos.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#0079bf] dark:hover:text-sky-400 underline underline-offset-2 transition-colors"
+            >
+              Condiciones del Servicio
+            </a>
+          </div>
         </div>
       </div>
     </div>

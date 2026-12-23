@@ -96,6 +96,120 @@ export function isRunningInIframe(): boolean {
   }
 }
 
+interface ChromeIdentityApi {
+  getAuthToken: (
+    details: { interactive: boolean },
+    callback: (token?: string) => void
+  ) => void;
+  removeCachedAuthToken: (
+    details: { token: string },
+    callback?: () => void
+  ) => void;
+}
+
+function getChromeIdentity(): ChromeIdentityApi | null {
+  try {
+    const win = window as unknown as {
+      chrome?: {
+        runtime?: { id?: string; lastError?: { message?: string } };
+        identity?: ChromeIdentityApi;
+      };
+    };
+    if (
+      typeof window !== 'undefined' &&
+      location.protocol === 'chrome-extension:' &&
+      win.chrome?.identity?.getAuthToken
+    ) {
+      return win.chrome.identity;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function getChromeLastErrorMessage(): string | undefined {
+  const win = window as unknown as {
+    chrome?: { runtime?: { lastError?: { message?: string } } };
+  };
+  return win.chrome?.runtime?.lastError?.message;
+}
+
+export function isChromeExtensionRuntime(): boolean {
+  return Boolean(getChromeIdentity());
+}
+
+async function fetchGoogleUserProfile(
+  accessToken: string
+): Promise<{ id: string; email: string }> {
+  try {
+    const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const email =
+        typeof data.email === 'string' && data.email.length > 0
+          ? data.email
+          : 'usuario@google.com';
+      const sub =
+        typeof data.sub === 'string' && data.sub.length > 0
+          ? data.sub
+          : email.replace(/[^a-zA-Z0-9]/g, '_');
+      return { id: `google_${sub}`, email };
+    }
+  } catch {
+    // fallback below
+  }
+  return { id: 'google_extension_user', email: 'Cuenta de Google conectada' };
+}
+
+async function signInWithChromeExtension(): Promise<{
+  session: UserSession;
+  accessToken: string;
+}> {
+  const identity = getChromeIdentity();
+  if (!identity) {
+    throw new Error('La API chrome.identity no está disponible en este entorno.');
+  }
+
+  isSigningIn = true;
+  try {
+    const token = await new Promise<string>((resolve, reject) => {
+      identity.getAuthToken({ interactive: true }, (receivedToken) => {
+        const errMsg = getChromeLastErrorMessage();
+        if (errMsg || !receivedToken) {
+          reject(
+            new Error(
+              errMsg ||
+                'No se pudo autorizar tu cuenta de Google desde la extensión de Chrome.'
+            )
+          );
+          return;
+        }
+        resolve(receivedToken);
+      });
+    });
+
+    // Strict in-memory caching ONLY (never localStorage or sessionStorage)
+    cachedAccessToken = token;
+    const profile = await fetchGoogleUserProfile(token);
+    cachedAccountEmail = profile.email;
+
+    const session: UserSession = {
+      id: profile.id,
+      email: profile.email,
+      authProvider: 'google',
+    };
+    saveStoredGoogleSession(session);
+    notifyCalendarListeners();
+
+    return { session, accessToken: token };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
 /**
  * Resolves any pending Firebase Auth redirect result (when user signed in via top-level tab redirect).
  */
@@ -164,13 +278,19 @@ export const subscribeFirebaseGoogleUser = (
 export const getCurrentFirebaseGoogleUser = (): User | null => auth.currentUser;
 
 /**
- * Signs in with Google using Firebase Auth popup (must be called directly from a user click).
- * Routes OAuth through Firebase's registered authDomain handler (no origin_mismatch).
+ * Signs in with Google.
+ * - Inside a Chrome Extension (Manifest V3): uses native chrome.identity.getAuthToken
+ *   (no popup blocking, no origin_mismatch, grants Calendar scope in one step).
+ * - On the web: uses Firebase Auth popup routed through authDomain.
  */
 export const signInGoogleAccount = async (): Promise<{
   session: UserSession;
   accessToken: string;
 }> => {
+  if (isChromeExtensionRuntime()) {
+    return signInWithChromeExtension();
+  }
+
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
@@ -253,10 +373,22 @@ export const signInGoogleCalendar = async (): Promise<{
 };
 
 export const signOutGoogleCalendar = async (): Promise<void> => {
+  const tokenToClear = cachedAccessToken;
   cachedAccessToken = null;
   cachedAccountEmail = null;
   clearStoredGoogleSession();
   notifyCalendarListeners();
+
+  const identity = getChromeIdentity();
+  if (identity && tokenToClear) {
+    try {
+      await new Promise<void>((resolve) => {
+        identity.removeCachedAuthToken({ token: tokenToClear }, () => resolve());
+      });
+    } catch {
+      // ignore token cleanup errors
+    }
+  }
 
   try {
     await auth.signOut();

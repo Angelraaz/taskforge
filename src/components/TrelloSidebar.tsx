@@ -320,6 +320,25 @@ export const TrelloSidebar: React.FC<TrelloSidebarProps> = ({
           <LayoutTemplate className="w-3.5 h-3.5" />
           <span>Explorar Plantillas</span>
         </button>
+        <div className="mt-2.5 flex items-center justify-center gap-2.5 text-[11px] text-slate-400">
+          <a
+            href="./privacidad.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-slate-200 underline underline-offset-2 transition-colors"
+          >
+            Privacidad
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="./terminos.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-slate-200 underline underline-offset-2 transition-colors"
+          >
+            Términos
+          </a>
+        </div>
       </div>
     </div>
   );

@@ -4,13 +4,24 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const isChromeExtension = process.env.VITE_CHROME_EXT === 'true';
+
   return {
+    base: isChromeExtension ? './' : '/',
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: isChromeExtension
+      ? {
+          outDir: 'dist-extension',
+          emptyOutDir: true,
+        }
+      : {
+          outDir: 'dist',
+        },
     server: {
       host: '0.0.0.0',
       port: 3000,

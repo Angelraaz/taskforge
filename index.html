@@ -30,28 +30,7 @@
   <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-indigo-500 selection:text-white min-h-screen">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          const isDevPreview =
-            location.hostname === 'localhost' ||
-            location.hostname === '127.0.0.1' ||
-            location.hostname.includes('ais-dev');
-          if (isDevPreview) {
-            navigator.serviceWorker.getRegistrations().then((regs) => {
-              regs.forEach((reg) => reg.unregister());
-            });
-            if ('caches' in window) {
-              caches.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
-            }
-          } else {
-            navigator.serviceWorker.register('/sw.js').catch((err) => {
-              console.warn('SW registration failed:', err);
-            });
-          }
-        });
-      }
-    </script>
+    <script src="/register-sw.js" defer></script>
   </body>
 </html>
 

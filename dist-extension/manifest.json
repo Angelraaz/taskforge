@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "TaskForge",
+  "version": "2.1.0",
+  "description": "Gestor de tareas y proyectos con tableros, calendario de Google y colaboración entre equipos.",
+  "permissions": [
+    "identity",
+    "storage",
+    "sidePanel",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://www.googleapis.com/*",
+    "https://yssttxgbzcotsdcyxcnb.supabase.co/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Abrir TaskForge",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "oauth2": {
+    "client_id": "248530343707-ec3kpsan1on5o6lhe77n4mcq2dqi6dl7.apps.googleusercontent.com",
+    "scopes": [
+      "openid",
+      "email",
+      "profile",
+      "https://www.googleapis.com/auth/calendar.events"
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}
